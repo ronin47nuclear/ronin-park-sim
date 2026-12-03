@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ronin Park Sim</title>
+<link rel="artifact-thumbnail" href="img/reserva_manada.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: juguetón y cálido, un juego de figuritas para 10+
+   IDEA: la caja de un juguete de colección abierta sobre la mesa de la selva
+   PICTURE: la portada a sangre, con el cartel "en desarrollo" como cinta de embalaje
+   COLOUR and TYPE: verde selva profundo, papel caqui, amarillo cinta; Pixelify Sans + Nunito
+   LAYOUT: portada, qué es, galería que se desliza, modos, avisos, pie */
+:root{color-scheme:light dark;--bg:light-dark(#efe6cf,#14200f);--ink:light-dark(#1d2614,#efe6cf);--deep:#1f3317;--tape:#ffd23f;--card:light-dark(#fff8e6,#1d2c16);--soft:light-dark(#5a6148,#b9b39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Pixelify Sans",system-ui,sans-serif;line-height:1.05;text-wrap:balance;margin:0 0 .4em}
+h2{font-size:clamp(28px,4vw,42px)}h3{font-size:22px}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.tape{display:inline-block;background:var(--tape);color:#1d2614;font:700 15px "Pixelify Sans",sans-serif;padding:6px 14px;transform:rotate(-2deg);box-shadow:0 3px 0 #0003}
+header{position:relative;min-height:min(86vh,760px);display:flex;align-items:flex-end;background:#0d150a url(img/portada.webp) center/cover no-repeat;color:#fff}
+header::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#0000 35%,#0d150aee 92%)}
+.hero{position:relative;z-index:1;padding:0 max(5vw,16px) clamp(28px,5vw,56px);max-width:1240px;margin:0 auto;width:100%}
+.hero h1{font-size:clamp(44px,8vw,96px);margin:.25em 0 .15em;text-shadow:0 4px 0 #0008}
+.hero p{max-width:60ch;font-size:clamp(17px,2vw,20px);margin:0 0 18px}
+.btn{font:700 17px Nunito,sans-serif;border:0;border-radius:12px;padding:12px 20px;min-height:44px;cursor:pointer;background:var(--tape);color:#1d2614;box-shadow:0 4px 0 #8a6d00}
+.btn.ghost{background:#ffffff22;color:#fff;box-shadow:inset 0 0 0 2px #fff8}
+.btn:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:18px}
+.card{background:var(--card);border-radius:16px;padding:20px;box-shadow:0 6px 0 #0001}
+.card p{margin:0;color:var(--soft)}
+.gal{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:10px}
+.gal figure{flex:0 0 min(86%,640px);scroll-snap-align:start;margin:0}
+.gal img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;display:block;background:#0003}
+.gal figcaption{font-size:15px;color:var(--soft);margin-top:6px}
+.deep{background:var(--deep);color:#efe6cf}.deep .card{background:#2a4220}.deep .card p{color:#cfd8b8}
+ul.warn{margin:0;padding-left:1.2em}ul.warn li{margin:.35em 0}
+footer{font-size:15px;color:var(--soft)}
+#intro{position:fixed;inset:0;z-index:9;display:grid;place-items:center;background:#0d150af2;color:#fff;padding:16px;text-align:center}
+#intro[hidden]{display:none}
+#intro .box{max-width:560px}
+#intro h1{font-size:clamp(40px,7vw,72px)}
+#music{position:fixed;right:16px;bottom:16px;z-index:5}
+@media(prefers-reduced-motion:no-preference){.hero h1{animation:pop .9s ease-out}@keyframes pop{from{transform:translateY(20px);opacity:0}}}
+</style>
+</head>
+<body>
+<div id="intro" role="dialog" aria-label="Bienvenida">
+  <div class="box">
+    <span class="tape">EN DESARROLLO</span>
+    <h1>Ronin Park Sim</h1>
+    <p>Un parque de dinosaurios de figuritas voxel. Lo que vas a ver es una demo temprana: todo puede cambiar.</p>
+    <div class="row" style="justify-content:center">
+      <button class="btn" id="enter">Entrar con música</button>
+      <button class="btn ghost" id="enterQuiet">Entrar sin sonido</button>
+    </div>
+  </div>
+</div>
+
+<header>
+  <div class="hero">
+    <span class="tape">EN DESARROLLO · demo v0.1</span>
+    <h1>Ronin Park Sim</h1>
+    <p>Mira tu isla desde arriba como una maqueta, baja con la rueda hasta los ojos de una figurita y sal en jeep a fotografiar manadas salvajes. Pero cuidado: los raptores aprenden.</p>
+    <div class="row"><a class="btn" href="#galeria">Ver pantallazos</a><a class="btn ghost" href="#avisos">Avisos</a></div>
+  </div>
+</header>
+
+<section class="band"><div class="wrap">
+  <h2>Qué es</h2>
+  <div class="grid">
+    <div class="card"><h3>De la maqueta a los ojos</h3><p>Un solo zoom: arriba juegas como estrategia, al bajar vas en tercera persona detrás de la figurita o del jeep, y abajo ves en primera persona por el visor de la cámara.</p></div>
+    <div class="card"><h3>Una isla por semilla</h3><p>Cada partida genera una isla nueva con pradera, bosque, pantano, arenal, playa y montaña. Hay hasta 11 especies con manadas que comen, beben, duermen, cazan y tienen crías.</p></div>
+    <div class="card"><h3>Un mundo que sigue solo</h3><p>Los objetos se gastan, llegan tormentas y sequías, y la cerca del campamento depende de un generador. Cada amanecer, el diario de la isla cuenta lo que pasó.</p></div>
+    <div class="card"><h3>Depredadores que aprenden</h3><p>Los raptores acechan, rodean y recuerdan cuándo sales del campamento. Si te atrapan, tu figurita se deshace en píxeles, sin sangre, y mañana llega alguien nuevo.</p></div>
+  </div>
+</div></section>
+
+<section class="band deep" id="galeria"><div class="wrap">
+  <h2>Pantallazos</h2>
+  <div class="gal" id="gal" tabindex="0" aria-label="Galería de pantallazos"></div>
+  <div class="row" style="margin-top:12px"><button class="btn" id="prev" aria-label="Anterior">←</button><button class="btn" id="next" aria-label="Siguiente">→</button></div>
+  <p style="font-size:15px;opacity:.8;margin-top:12px">Capturas del prototipo actual. La imagen de portada es arte conceptual de la dirección que buscamos, no una captura del juego.</p>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Modos de juego</h2>
+  <div class="grid">
+    <div class="card"><h3>Historia</h3><p>Una campaña con capítulos y personajes. Hoy hay 4 capítulos de demo.</p></div>
+    <div class="card"><h3>Reserva libre</h3><p>Un sandbox sin final en una isla por semilla. La partida se guarda sola y la retomas otro día.</p></div>
+    <div class="card"><h3>Laboratorio de híbridos</h3><p>Mezcla los rasgos de dos especies y mira el resultado en voxel.</p></div>
+    <div class="card"><h3>En línea (en camino)</h3><p>Hasta 4 jugadores en la isla del anfitrión, con salas por código, emotes y un chat que el anfitrión enciende o apaga. Habrá también un modo clase para profesores.</p></div>
+  </div>
+</div></section>
+
+<section class="band deep" id="avisos"><div class="wrap">
+  <h2>Avisos</h2>
+  <ul class="warn">
+    <li><strong>Estamos en desarrollo.</strong> Puede haber errores, y el arte, los textos y los sonidos van a cambiar.</li>
+    <li>Las tormentas tienen destellos de relámpagos.</li>
+    <li>Las figuritas pueden ser atrapadas por los dinos: se deshacen en píxeles. No hay sangre.</li>
+    <li>Está pensado para jugadores de 10 años en adelante.</li>
+    <li>Para PC con Windows; funciona en equipos modestos.</li>
+    <li>La música de esta página y del menú del juego se genera en vivo: no usa grabaciones de nadie.</li>
+  </ul>
+</div></section>
+
+<footer class="band"><div class="wrap">Ronin Park Sim · demo en desarrollo · hecho con Godot 4.7</div></footer>
+
+<button class="btn" id="music" aria-pressed="false">♪ Música: no</button>
+
+<script>
+{
+const shots=[["reserva_isla","La isla desde arriba: cada semilla, una isla distinta"],["reserva_manada","Una manada de cerca"],["reserva_jeep","En jeep entre los dinos"],["reserva_visor","El visor de la cámara"],["foto_tarjeta","La tarjeta de la foto, con puntaje y estrellas"],["reserva_atardecer","Atardecer en la reserva"],["reserva_dinopedia","La Dinopedia se llena con tus fotos"],["camp_noche_rts","La noche de la emergencia, en modo estrategia"]];
+const gal=document.getElementById('gal');
+gal.innerHTML=shots.map(s=>`<figure><img src="img/${s[0]}.png" alt="${s[1]}" loading="lazy"><figcaption>${s[1]}</figcaption></figure>`).join('');
+const go=d=>gal.scrollBy({left:d*gal.clientWidth*0.8,behavior:'smooth'});
+document.getElementById('prev').onclick=()=>go(-1);
+document.getElementById('next').onclick=()=>go(1);
+gal.addEventListener('keydown',e=>{if(e.key==='ArrowRight')go(1);if(e.key==='ArrowLeft')go(-1)});
+
+// música: arpegio de marimba en La menor pentatónica, como la del menú del juego
+let ac=null,timer=null,step=0;
+const scale=[0,3,5,7,10,12,15,17],chords=[[57,0],[53,0],[48,3],[55,2]];
+const hz=m=>440*Math.pow(2,(m-69)/12);
+function note(f,vol,dec,t){const o=ac.createOscillator(),g=ac.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(0.0001,t+dec);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dec+0.05)}
+function tick(){const t=ac.currentTime+0.05,ch=chords[Math.floor(step/16)%4];if(step%8===0)note(hz(ch[0]-12),0.16,2.2,t);if(step%4!==3||Math.random()<0.4){const j=Math.random()<0.3?Math.floor(Math.random()*3):0;note(hz(69+scale[(step*3+ch[1]+j)%8]),0.08,0.7,t)}step++}
+const btn=document.getElementById('music');
+function setMusic(on){try{if(on){ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();if(!timer)timer=setInterval(tick,260)}else{clearInterval(timer);timer=null}}catch(e){on=false}btn.textContent='♪ Música: '+(on?'sí':'no');btn.setAttribute('aria-pressed',on)}
+btn.onclick=()=>setMusic(!timer);
+const intro=document.getElementById('intro');
+document.getElementById('enter').onclick=()=>{intro.hidden=true;setMusic(true)};
+document.getElementById('enterQuiet').onclick=()=>{intro.hidden=true};
+}
+</script>
+</body>
+</html>

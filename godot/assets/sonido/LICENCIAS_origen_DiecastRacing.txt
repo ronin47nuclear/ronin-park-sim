@@ -1,0 +1,13 @@
+archivo,origen_en_mechanical_stomp,origen,sonido_plinkfx,licencia
+impact_crash.mp3,carreras/public/sfx/candidatos/choque-1.mp3,plinkfx (maximilianfeix/plinkfx),car-crash,CC0 1.0
+impact_heavy.mp3,carreras/public/sfx/candidatos/golpe-1.mp3,plinkfx (maximilianfeix/plinkfx),hit-heavy,CC0 1.0
+impact_hit.mp3,carreras/public/sfx/candidatos/golpe-2.mp3,plinkfx (maximilianfeix/plinkfx),hit,CC0 1.0
+impact_thud.mp3,carreras/public/sfx/candidatos/golpe-3.mp3,plinkfx (maximilianfeix/plinkfx),thud,CC0 1.0
+land_heavy.mp3,carreras/public/sfx/candidatos/grieta-1.mp3,plinkfx (maximilianfeix/plinkfx),land-heavy,CC0 1.0
+metal_clang.mp3,carreras/public/sfx/candidatos/chatarra-3.mp3,plinkfx (maximilianfeix/plinkfx),metal-clang,CC0 1.0
+debris.mp3,carreras/public/sfx/candidatos/chatarra-1.mp3,plinkfx (maximilianfeix/plinkfx),debris,CC0 1.0
+scream.mp3,aportado por el usuario (24-nov-2026),-,-,del usuario
+
+boton.wav — "position-lost.wav" del pack "Free Racing and Driving Sounds" (itch.io): uso comercial libre, sin atribución obligatoria.
+freesound_community-howie-scream-105591.mp3,-,Pixabay (perfil freesound_community; aportado por el usuario 30-nov-2026),howie scream,Licencia de contenido de Pixabay (uso comercial permitido, sin atribución). Ojo: es un grito de stock clásico; si algún día hay reclamo, se quita este archivo.
+granja_oveja.ogg — "Sheep Baa" de AntumDeluge en OpenGameArt (https://opengameart.org/content/sheep-baa), a partir de una grabación de mikewest. CC0 1.0. Descargado 1-dic-2026.

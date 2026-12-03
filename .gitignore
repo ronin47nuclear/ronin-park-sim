@@ -1,0 +1,7 @@
+# builds y caché de Godot
+build/
+godot/.godot/
+*.import.tmp
+*.tmp
+# zips grandes
+*.zip
