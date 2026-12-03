@@ -22,6 +22,7 @@ func _initialize() -> void:
 	Demo.coins = 0
 	Demo.reserve_seed = 4242
 	Demo.reserve_save_path = "user://reserva_test.sav"
+	Demo.reserve_size = 160
 	Demo.photos.clear()
 	Demo.dex.clear()
 	var a := IslandGen.new()

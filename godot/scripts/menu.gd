@@ -221,6 +221,12 @@ func _build_menu() -> void:
 	if not saved.is_empty():
 		_main.add_child(Demo.big_button("Continuar reserva (Isla %d · día %d)" % [int(saved["seed"]), int(saved["day"])], _continue))
 	_main.add_child(Demo.big_button("Reserva libre (isla nueva)" if saved.is_empty() else "Reserva: isla nueva", _reserve))
+	var size_b := Demo.big_button(_size_text(), func() -> void: pass)
+	size_b.pressed.connect(func() -> void:
+		var sizes := [160, 224, 288]
+		Demo.reserve_size = sizes[(sizes.find(Demo.reserve_size) + 1) % sizes.size()]
+		size_b.text = _size_text())
+	_main.add_child(size_b)
 	_main.add_child(Demo.big_button("Modo libre", _free))
 	_main.add_child(Demo.big_button("Laboratorio de híbridos", func() -> void: _go(Demo.LAB)))
 	_main.add_child(Demo.big_button("Ajustes", _settings))
@@ -253,6 +259,11 @@ func _reserve() -> void:
 	Demo.reserve_continue = false
 	Demo.reserve_seed = randi_range(1, 99999)
 	_go(Demo.RESERVE)
+
+
+func _size_text() -> String:
+	var names := {160: "chica", 224: "mediana", 288: "grande"}
+	return "Tamaño de isla nueva: %s (%d m)" % [names.get(Demo.reserve_size, "mediana"), Demo.reserve_size]
 
 
 func _continue() -> void:

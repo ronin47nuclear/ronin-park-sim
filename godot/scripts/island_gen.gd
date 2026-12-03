@@ -4,7 +4,7 @@ extends RefCounted
 ## humedad, distancia al agua, vegetación (comida de los herbívoros) y las mallas: el terreno en
 ## trozos de 32×32 (con oclusión horneada en los vértices), el agua y la vegetación con MultiMesh.
 
-const N := 160            # columnas por lado (1 columna = 1 m)
+static var N := 160       # columnas por lado (1 columna = 1 m); la reserva lo cambia según el tamaño de isla
 const HS := 0.5           # alto de cada escalón
 const WL := 3             # nivel del agua: columnas más bajas quedan bajo el agua
 const CHUNK := 32

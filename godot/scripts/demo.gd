@@ -30,6 +30,7 @@ static var reserve_seed := 1                # isla de la reserva libre (cada par
 static var intro_seen := false            # la intro con avisos sale una vez por sesión
 static var reserve_continue := false       # la próxima reserva carga el guardado en vez de una isla nueva
 static var reserve_save_path := "user://reserva.sav"
+static var reserve_size := 224             # lado de la isla nueva en metros: 160 chica, 224 mediana, 288 grande
 
 
 static func new_game() -> void:

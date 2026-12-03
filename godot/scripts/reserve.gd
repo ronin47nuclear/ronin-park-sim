@@ -10,7 +10,7 @@ extends Maqueta
 const DAY_LEN := 600.0          # segundos reales por día completo (24 h)
 const START_FUNDS := 220
 const RARE_CHANCE := 0.06
-const MAX_DINOS := 60
+var MAX_DINOS := 60
 
 var island: IslandGen
 var wild: Array[WildDino] = []
@@ -83,6 +83,11 @@ func _ready() -> void:
 	Demo.mode = "reserva"
 	if not save.is_empty():
 		Demo.coins = int(save["coins"])
+	if not save.is_empty():
+		Demo.reserve_size = int(save.get("size", 160))
+	IslandGen.N = Demo.reserve_size
+	var area := float(IslandGen.N * IslandGen.N) / (160.0 * 160.0)
+	MAX_DINOS = int(60 * clampf(area, 1.0, 1.6))
 	island = IslandGen.new()
 	island.generate(Demo.reserve_seed)
 	_build_world()
@@ -186,6 +191,9 @@ func can_walk(a: Vector3, b: Vector3) -> bool:
 		return false
 	if island.trunks.has(island.idx(b)) and island.idx(b) != island.idx(a):
 		return false
+	var pc: Variant = _walls.get(island.idx(b))
+	if pc != null and island.idx(b) != island.idx(a) and String(pc["k"]) != "puerta":
+		return false
 	return absi(island.level_at(b) - island.level_at(a)) <= 1
 
 
@@ -241,7 +249,7 @@ func zoom_out() -> void:
 	if possessed:
 		unpossess()
 		return
-	_cam_dist = minf(140.0, _cam_dist * 1.15)
+	_cam_dist = minf(140.0 * IslandGen.N / 160.0, _cam_dist * 1.15)
 
 
 # ------------------------------------------------------------------ especies y manadas
@@ -258,8 +266,9 @@ func _spawn_roster() -> void:
 		roster.append("triceratops")
 	if not "pteranodon" in roster and int(island.biome_count.get(Ecology.B.PLAYA, 0)) > 100:
 		roster.append("pteranodon")
+	var extra := int(round(float(IslandGen.N * IslandGen.N) / (160.0 * 160.0))) - 1
 	for sp in roster:
-		var n := 2 if Ecology.is_herbivore(sp) and _rng.randf() < 0.5 else 1
+		var n := (2 if Ecology.is_herbivore(sp) and _rng.randf() < 0.5 else 1) + extra
 		for k in n:
 			add_herd(sp, island.random_point(int(Ecology.SPECIES[sp]["biomas"][0]), _rng))
 
@@ -317,6 +326,7 @@ func _process(delta: float) -> void:
 		day_n += 1
 		event("Amanece el día %d en la isla." % day_n)
 	_living_tick(delta)
+	_ghost_tick()
 	_apply_light()
 	_tools_panel.visible = not (photo._card and photo._card.visible) and not photo.active
 	for h in herds:
@@ -760,6 +770,11 @@ func _build_tools() -> void:
 	rel.focus_mode = Control.FOCUS_NONE
 	rel.pressed.connect(_open_picker)
 	_tools_box.add_child(rel)
+	var bld := Button.new()
+	bld.text = "Construir…"
+	bld.focus_mode = Control.FOCUS_NONE
+	bld.pressed.connect(_open_builder)
+	_tools_box.add_child(bld)
 	var fix := Button.new()
 	fix.text = "Reparar · %d" % REPAIR_COST
 	fix.focus_mode = Control.FOCUS_NONE
@@ -918,6 +933,17 @@ static func _tower_vox() -> Dictionary:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and not e.pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		_drag_build = false
+	if e is InputEventMouseMotion and _drag_build and tool.begins_with("pieza:") and not possessed:
+		var gpm: Variant = _ground_point((e as InputEventMouseMotion).position)
+		if gpm != null:
+			_build_at(gpm)
+		return
+	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_R and tool.begins_with("pieza:"):
+		_rot = (_rot + 1) % 4
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_L:
 		toggle_diary()
 		get_viewport().set_input_as_handled()
@@ -926,6 +952,15 @@ func _unhandled_input(e: InputEvent) -> void:
 		var mb := e as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			var gp: Variant = _ground_point(mb.position)
+			if gp != null and tool.begins_with("pieza:"):
+				_build_at(gp)
+				_drag_build = true
+				get_viewport().set_input_as_handled()
+				return
+			if gp != null and tool == "quitar":
+				_remove_at(gp)
+				get_viewport().set_input_as_handled()
+				return
 			if gp != null and (_repair_click(gp) if tool == "reparar" else place(tool, gp)):
 				if tool == "liberar":
 					tool = ""
@@ -1138,13 +1173,16 @@ func item_works(it: Dictionary) -> bool:
 
 ## Escondido: en el bosque o entre helechos y arboledas (los depredadores ven menos).
 func hidden_at(p: Vector3) -> bool:
-	return int(island.biome_at(p)) == Ecology.B.BOSQUE or _items_count(p, "helechos", 4.5) > 0 or _items_count(p, "arboleda", 5.0) > 0
+	return _roofs.has(island.idx(p)) or int(island.biome_at(p)) == Ecology.B.BOSQUE or _items_count(p, "helechos", 4.5) > 0 or _items_count(p, "arboleda", 5.0) > 0
 
 
 ## Como can_walk, más la cerca eléctrica: con luz, ningún dino entra al campamento (salir sí).
 func dino_can_walk(d: WildDino, a: Vector3, b: Vector3) -> bool:
 	if not can_walk(a, b):
 		return false
+	var door: Variant = _walls.get(island.idx(b))
+	if door != null and not d.flyer and island.idx(b) != island.idx(a):
+		return _door_try(d)
 	if not d.flyer and powered() and in_camp(b) and not in_camp(a):
 		_fence_touch(d)
 		return false
@@ -1563,6 +1601,256 @@ func toggle_diary() -> void:
 	_ui_layer.add_child(_diary_win)
 
 
+# ------------------------------------------------------------------ construir
+## Piezas modulares en una grilla de 1 m. Muro: pared, ventana, puerta y valla (bloquean a los dinos;
+## la puerta deja pasar a las figuritas y al jeep). Suelo y techo son de adorno; bajo techo uno queda
+## escondido de los depredadores. R gira, arrastrar construye en línea, "Quitar" devuelve la mitad.
+const PIECES := {"pared": ["Pared", 4, "muro"], "ventana": ["Ventana", 5, "muro"], "puerta": ["Puerta", 6, "muro"],
+	"valla": ["Valla", 2, "muro"], "suelo": ["Suelo", 2, "suelo"], "techo": ["Techo", 3, "techo"]}
+const PIECE_COLORS := [Color(0.62, 0.48, 0.32), Color(0.78, 0.74, 0.62), Color(0.45, 0.5, 0.36), Color(0.55, 0.56, 0.58),
+	Color(0.7, 0.36, 0.28), Color(0.32, 0.42, 0.5)]
+var pieces: Array[Dictionary] = []   # {k, c: Vector2i, r, col, node}
+var _walls := {}                     # idx de celda -> pieza de muro
+var _roofs := {}                     # idx de celda -> techo
+var _rot := 0
+var _col := 0
+var _drag_build := false
+var _ghost: MeshInstance3D
+var _builder: PanelContainer
+var _door_t := {}
+
+
+func _open_builder() -> void:
+	if _builder:
+		_builder.queue_free()
+		_builder = null
+		return
+	_builder = PanelContainer.new()
+	_builder.add_theme_stylebox_override("panel", Demo.panel_style())
+	_builder.theme = Demo.ui_theme()
+	_builder.anchor_left = 1.0
+	_builder.anchor_right = 1.0
+	_builder.anchor_top = 0.5
+	_builder.anchor_bottom = 0.5
+	_builder.offset_left = -500
+	_builder.offset_right = -250
+	_builder.offset_top = -170
+	var vb := VBoxContainer.new()
+	_builder.add_child(vb)
+	var t := Label.new()
+	t.text = "CONSTRUIR (R: girar · arrastra: en línea)"
+	t.add_theme_color_override("font_color", UI_COLOR)
+	t.add_theme_font_size_override("font_size", 13)
+	vb.add_child(t)
+	var g := GridContainer.new()
+	g.columns = 2
+	vb.add_child(g)
+	for k in PIECES:
+		var b := Button.new()
+		b.text = "%s · %d" % [PIECES[k][0], int(PIECES[k][1])]
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(func() -> void:
+			tool = "pieza:" + k
+			_tool_label.text = "Clic o arrastra para poner: %s. R: girar. Clic derecho: cancelar." % PIECES[k][0])
+		g.add_child(b)
+	var q := Button.new()
+	q.text = "Quitar (devuelve la mitad)"
+	q.focus_mode = Control.FOCUS_NONE
+	q.pressed.connect(func() -> void:
+		tool = "quitar"
+		_tool_label.text = "Clic en una pieza para quitarla. Clic derecho: cancelar.")
+	vb.add_child(q)
+	var row := HBoxContainer.new()
+	vb.add_child(row)
+	for i in PIECE_COLORS.size():
+		var sw := Button.new()
+		sw.custom_minimum_size = Vector2(32, 32)
+		sw.focus_mode = Control.FOCUS_NONE
+		var st := StyleBoxFlat.new()
+		st.bg_color = PIECE_COLORS[i]
+		sw.add_theme_stylebox_override("normal", st)
+		sw.add_theme_stylebox_override("hover", st)
+		sw.tooltip_text = "Color %d" % (i + 1)
+		sw.pressed.connect(func() -> void: _col = i)
+		row.add_child(sw)
+	_ui_layer.add_child(_builder)
+
+
+static func cell_of(p: Vector3) -> Vector2i:
+	return Vector2i(int(floor(p.x)), int(floor(p.z)))
+
+
+func _cell_pos(c: Vector2i) -> Vector3:
+	var p := Vector3(c.x + 0.5, 0, c.y + 0.5)
+	p.y = ground(p)
+	return p
+
+
+func _layer_has(c: Vector2i, layer: String) -> Variant:
+	for pc in pieces:
+		if pc["c"] == c and String(PIECES[pc["k"]][2]) == layer:
+			return pc
+	return null
+
+
+func _build_at(at: Vector3) -> void:
+	var k := tool.trim_prefix("pieza:")
+	var c := cell_of(at)
+	var p := _cell_pos(c)
+	if not island.in_map(p) or island.is_deep(p) or island.trunks.has(island.idx(p)):
+		return
+	if _layer_has(c, String(PIECES[k][2])) != null:
+		return
+	var price := int(PIECES[k][1])
+	if Demo.coins < price:
+		event("No alcanzan los fondos (%d)." % price)
+		_drag_build = false
+		return
+	Demo.coins -= price
+	_add_piece(k, c, _rot, _col)
+	counters["build"] = counters.get("build", 0) + 1
+	sfx("metal", p, -12.0)
+
+
+func _add_piece(k: String, c: Vector2i, r: int, col: int) -> void:
+	var node := _piece_node(k, col, false)
+	node.position = _cell_pos(c)
+	node.rotation.y = r * PI * 0.5
+	_items_root.add_child(node)
+	var pc := {"k": k, "c": c, "r": r, "col": col, "node": node}
+	pieces.append(pc)
+	var i := island.idx(_cell_pos(c))
+	match String(PIECES[k][2]):
+		"muro":
+			_walls[i] = pc
+		"techo":
+			_roofs[i] = pc
+
+
+func _remove_at(at: Vector3) -> void:
+	var c := cell_of(at)
+	for layer in ["techo", "muro", "suelo"]:
+		var pc: Variant = _layer_has(c, layer)
+		if pc != null:
+			var i := island.idx(_cell_pos(c))
+			if layer == "muro":
+				_walls.erase(i)
+			elif layer == "techo":
+				_roofs.erase(i)
+			(pc["node"] as Node).queue_free()
+			pieces.erase(pc)
+			Demo.coins += int(PIECES[pc["k"]][1]) / 2
+			sfx("escombros", _cell_pos(c), -8.0)
+			return
+
+
+func _pieces_data() -> Array:
+	var out := []
+	for pc in pieces:
+		out.append({"k": pc["k"], "c": pc["c"], "r": pc["r"], "col": pc["col"]})
+	return out
+
+
+## Malla de una pieza (cajas simples). ghost = transparente, para la vista previa.
+func _piece_node(k: String, col: int, ghost: bool) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c: Color = PIECE_COLORS[col]
+	match k:
+		"pared":
+			_box(st, Vector3(0, 1.2, 0), Vector3(1.0, 2.4, 0.2), c)
+		"ventana":
+			_box(st, Vector3(0, 0.45, 0), Vector3(1.0, 0.9, 0.2), c)
+			_box(st, Vector3(0, 2.1, 0), Vector3(1.0, 0.6, 0.2), c)
+			_box(st, Vector3(-0.45, 1.35, 0), Vector3(0.1, 0.9, 0.2), c)
+			_box(st, Vector3(0.45, 1.35, 0), Vector3(0.1, 0.9, 0.2), c)
+		"puerta":
+			_box(st, Vector3(-0.42, 1.2, 0), Vector3(0.16, 2.4, 0.22), c)
+			_box(st, Vector3(0.42, 1.2, 0), Vector3(0.16, 2.4, 0.22), c)
+			_box(st, Vector3(0, 2.2, 0), Vector3(1.0, 0.4, 0.22), c)
+			_box(st, Vector3(0, 1.0, 0), Vector3(0.68, 2.0, 0.08), c.darkened(0.35))
+		"valla":
+			_box(st, Vector3(-0.45, 0.55, 0), Vector3(0.12, 1.1, 0.12), c)
+			_box(st, Vector3(0.45, 0.55, 0), Vector3(0.12, 1.1, 0.12), c)
+			_box(st, Vector3(0, 0.45, 0), Vector3(1.0, 0.1, 0.06), c)
+			_box(st, Vector3(0, 0.9, 0), Vector3(1.0, 0.1, 0.06), c)
+		"suelo":
+			_box(st, Vector3(0, 0.05, 0), Vector3(1.0, 0.1, 1.0), c)
+		"techo":
+			_box(st, Vector3(0, 2.46, 0), Vector3(1.1, 0.12, 1.1), c)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 1.0
+	if ghost:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(1, 1, 1, 0.5)
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mi.material_override = m
+	return mi
+
+
+static func _box(st: SurfaceTool, ctr: Vector3, sz: Vector3, c: Color) -> void:
+	var h := sz * 0.5
+	var faces := [[Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1)], [Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 0)],
+		[Vector3(0, 1, 0), Vector3(0, 0, 1), Vector3(1, 0, 0)], [Vector3(0, -1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1)],
+		[Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0)], [Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0)]]
+	for f in faces:
+		var n: Vector3 = f[0]
+		var u: Vector3 = f[1]
+		var v: Vector3 = f[2]
+		var shade := 0.8 + 0.2 * maxf(0.0, n.y) - 0.1 * absf(n.x)
+		var cc := Color(c.r * shade, c.g * shade, c.b * shade)
+		var o := ctr + n * h
+		var du := u * h
+		var dv := v * h
+		var q := [o - du - dv, o + du - dv, o + du + dv, o - du + dv]
+		for idx in [0, 1, 2, 0, 2, 3]:
+			st.set_color(cc)
+			st.set_normal(n)
+			st.add_vertex(q[idx])
+
+
+func _ghost_tick() -> void:
+	var on := tool.begins_with("pieza:") and not possessed
+	if not on:
+		if _ghost:
+			_ghost.visible = false
+		return
+	var k := tool.trim_prefix("pieza:")
+	if _ghost == null or _ghost.get_meta("k", "") != "%s%d" % [k, _col]:
+		if _ghost:
+			_ghost.queue_free()
+		_ghost = _piece_node(k, _col, true)
+		_ghost.set_meta("k", "%s%d" % [k, _col])
+		add_child(_ghost)
+	var gp: Variant = _ground_point(get_viewport().get_mouse_position())
+	_ghost.visible = gp != null
+	if gp != null:
+		_ghost.position = _cell_pos(cell_of(gp))
+		_ghost.rotation.y = _rot * PI * 0.5
+
+
+## Un dino contra una puerta: no pasa. Salvo un raptor que aprendió a vigilar la cerca: a veces la abre.
+func _door_try(d: WildDino) -> bool:
+	if d.species != "raptor" or d.herd.is_empty():
+		return false
+	var mind: PackMind = d.herd.get("mind")
+	if mind == null or not mind.knows("cerca"):
+		return false
+	var id := d.get_instance_id()
+	if _t_live - float(_door_t.get(id, -99.0)) < 5.0:
+		return false
+	_door_t[id] = _t_live
+	if _rng.randf() < 0.25:
+		var who := mind.name if mind.name != "" else "Un raptor"
+		event("¡%s abrió una puerta!" % who)
+		log_day(4, "%s aprendió a abrir puertas." % who)
+		return true
+	return false
+
+
 # ------------------------------------------------------------------ cerca eléctrica y lluvia
 func _build_fence() -> void:
 	_wire_mat = StandardMaterial3D.new()
@@ -1670,7 +1958,7 @@ func save_game(path := "") -> bool:
 	var data := {"v": SAVE_VERSION, "seed": Demo.reserve_seed, "hour": hour, "day": day_n, "coins": Demo.coins,
 		"done": done_encargos, "births": births, "encargos": encargos.duplicate(true), "herds": hs, "items": its,
 		"jeep": [jeep.position, jeep.heading] if jeep else [], "dex": Demo.dex.duplicate(true),
-		"photos": save_photos(path), "crew": crew, "pending": _pending_crew, "weather": weather, "weather_t": weather_t,
+		"photos": save_photos(path), "size": IslandGen.N, "pieces": _pieces_data(), "crew": crew, "pending": _pending_crew, "weather": weather, "weather_t": weather_t,
 		"season": season, "diary": diary.duplicate(true), "today": _today.duplicate(true), "stats": _stats.duplicate(), "fecha": Time.get_datetime_string_from_system(false, true)}
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
@@ -1730,6 +2018,8 @@ func _restore(data: Dictionary) -> void:
 	for it: Dictionary in data.get("items", []):
 		_spawn_item(String(it["kind"]), it["pos"], (it.get("plants", []) as Array).duplicate(true))
 		items[-1]["wear"] = float(it.get("wear", 1.0))
+	for pd: Dictionary in data.get("pieces", []):
+		_add_piece(String(pd["k"]), pd["c"], int(pd["r"]), int(pd["col"]))
 	if _generator() == null:
 		_spawn_item("generador", clamp_to_map(island.camp + Vector3(5.5, 0, -6.0)))
 	if data.has("crew"):

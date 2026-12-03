@@ -1,0 +1,85 @@
+extends SceneTree
+## Prueba headless de la isla grande y el modo construir:
+##   godot --headless --fixed-fps 60 --path . -s res://tests/build_mode_test.gd
+## Isla de 288 m, más dinos, piezas que se colocan, bloquean a los dinos (la puerta solo a ellos),
+## se quitan devolviendo la mitad, y vuelven al cargar la partida.
+
+const PATH := "user://reserva_buildtest.sav"
+var m: Node
+var t := 0.0
+var phase := 0
+var fails: Array[String] = []
+var gen_ms := 0
+var n_pieces := 0
+
+
+func _initialize() -> void:
+	if FileAccess.file_exists(PATH):
+		DirAccess.remove_absolute(PATH)
+	Demo.reserve_save_path = PATH
+	Demo.reserve_continue = false
+	Demo.mode = "reserva"
+	Demo.coins = 0
+	Demo.reserve_seed = 5150
+	Demo.reserve_size = 288
+	var t0 := Time.get_ticks_msec()
+	m = load("res://scenes/reserva.tscn").instantiate()
+	root.add_child(m)
+	gen_ms = Time.get_ticks_msec() - t0
+
+
+func _check(ok: bool, msg: String) -> void:
+	print(("  ok   " if ok else "  FALLA ") + msg)
+	if not ok:
+		fails.append(msg)
+
+
+func _process(delta: float) -> bool:
+	t += delta
+	match phase:
+		0:
+			if t > 2.0:
+				_check(IslandGen.N == 288, "isla grande de 288 m (carga en %d ms)" % gen_ms)
+				_check(m.wild.size() > 40, "más dinos en la isla grande (%d)" % m.wild.size())
+				Demo.coins = 500
+				var c: Vector3 = m.clamp_to_map(m.island.camp + Vector3(-14, 0, 14))
+				m.tool = "pieza:pared"
+				m._build_at(c)
+				m.tool = "pieza:puerta"
+				m._build_at(c + Vector3(1, 0, 0))
+				m.tool = "pieza:techo"
+				m._build_at(c)
+				m.tool = "pieza:pared"
+				m._build_at(c)  # misma capa: no se duplica
+				n_pieces = m.pieces.size()
+				_check(n_pieces == 3, "se colocan piezas y no se duplican en la misma capa (%d)" % n_pieces)
+				var wall_c: Vector3 = m._cell_pos(m.cell_of(c))
+				var door_c: Vector3 = m._cell_pos(m.cell_of(c + Vector3(1, 0, 0)))
+				var outside := wall_c + Vector3(0, 0, -1.0)
+				_check(not m.can_walk(outside, wall_c), "la pared bloquea el paso")
+				_check(m.can_walk(door_c + Vector3(0, 0, -1.0), door_c), "la puerta deja pasar a las figuritas")
+				var d: WildDino = m.wild[0]
+				_check(not m.dino_can_walk(d, door_c + Vector3(0, 0, -1.0), door_c), "la puerta no deja pasar a los dinos")
+				_check(m.hidden_at(wall_c), "bajo techo quedas escondido")
+				var before: int = Demo.coins
+				m._remove_at(door_c)
+				_check(m.pieces.size() == 2 and Demo.coins == before + 3, "quitar devuelve la mitad")
+				_check(m.save_game(), "guarda con piezas")
+				m.queue_free()
+				phase = 1
+				t = 0.0
+		1:
+			if t > 0.2:
+				Demo.reserve_size = 160
+				Demo.reserve_continue = true
+				m = load("res://scenes/reserva.tscn").instantiate()
+				root.add_child(m)
+				phase = 2
+				t = 0.0
+		2:
+			if t > 0.3:
+				_check(IslandGen.N == 288, "al continuar vuelve el tamaño guardado")
+				_check(m.pieces.size() == 2 and m._walls.size() == 1, "las piezas vuelven al cargar")
+				print("RESULTADO: " + ("OK" if fails.is_empty() else "FALLA (%d)" % fails.size()))
+				quit(0 if fails.is_empty() else 1)
+	return false

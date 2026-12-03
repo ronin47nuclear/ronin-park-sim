@@ -19,6 +19,7 @@ func _initialize() -> void:
 		if FileAccess.file_exists(f):
 			DirAccess.remove_absolute(f)
 	Demo.reserve_save_path = PATH
+	Demo.reserve_size = 160
 	Demo.reserve_continue = false
 	Demo.mode = "reserva"
 	Demo.coins = 0
