@@ -85,11 +85,14 @@ func _ready() -> void:
 		Demo.coins = int(save["coins"])
 	if not save.is_empty():
 		Demo.reserve_size = int(save.get("size", 160))
+		Demo.reserve_creative = bool(save.get("creative", false))
 	IslandGen.N = Demo.reserve_size
 	var area := float(IslandGen.N * IslandGen.N) / (160.0 * 160.0)
 	MAX_DINOS = int(60 * clampf(area, 1.0, 1.6))
 	island = IslandGen.new()
-	island.generate(Demo.reserve_seed)
+	island.generate(Demo.reserve_seed, Demo.reserve_creative)
+	if not save.is_empty() and save.has("edits"):
+		island.apply_edits(save["edits"])
 	_build_world()
 	jeep = Jeep.new()
 	add_child(jeep)
@@ -105,7 +108,7 @@ func _ready() -> void:
 	_cam_target = cp
 	_cam_dist = 40.0
 	_cam_pitch = 0.75
-	ui_title = "RESERVA · ISLA %d" % Demo.reserve_seed
+	ui_title = ("ISLA CREATIVA %d" if Demo.reserve_creative else "RESERVA · ISLA %d") % Demo.reserve_seed
 	_build_ui()
 	_build_tools()
 	pause_menu = PauseMenu.new()
@@ -327,6 +330,8 @@ func _process(delta: float) -> void:
 		event("Amanece el día %d en la isla." % day_n)
 	_living_tick(delta)
 	_ghost_tick()
+	if Demo.reserve_creative:
+		Demo.coins = 99999
 	_apply_light()
 	_tools_panel.visible = not (photo._card and photo._card.visible) and not photo.active
 	for h in herds:
@@ -770,6 +775,11 @@ func _build_tools() -> void:
 	rel.focus_mode = Control.FOCUS_NONE
 	rel.pressed.connect(_open_picker)
 	_tools_box.add_child(rel)
+	var ter := Button.new()
+	ter.text = "Terreno…"
+	ter.focus_mode = Control.FOCUS_NONE
+	ter.pressed.connect(_open_terrain)
+	_tools_box.add_child(ter)
 	var bld := Button.new()
 	bld.text = "Construir…"
 	bld.focus_mode = Control.FOCUS_NONE
@@ -934,13 +944,26 @@ static func _tower_vox() -> Dictionary:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and not e.pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		if _drag_build and _rect_from != Vector2i(-1, -1):
+			var gpr: Variant = _ground_point((e as InputEventMouseButton).position)
+			if gpr != null:
+				_build_rect(_rect_from, cell_of(gpr))
+			_rect_from = Vector2i(-1, -1)
+		if _drag_build and tool.begins_with("terreno:"):
+			island.refresh_water()
 		_drag_build = false
-	if e is InputEventMouseMotion and _drag_build and tool.begins_with("pieza:") and not possessed:
+	if e is InputEventMouseMotion and _drag_build and not possessed and _rect_from == Vector2i(-1, -1):
 		var gpm: Variant = _ground_point((e as InputEventMouseMotion).position)
-		if gpm != null:
+		if gpm != null and tool.begins_with("pieza:"):
 			_build_at(gpm)
+		elif gpm != null and tool.begins_with("terreno:") and _t_live - _brush_t > 0.09:
+			_terrain_at(gpm)
 		return
-	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_R and tool.begins_with("pieza:"):
+	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_Z and (e as InputEventKey).ctrl_pressed:
+		undo()
+		get_viewport().set_input_as_handled()
+		return
+	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_R and (tool.begins_with("pieza:") or tool.begins_with("prefab:")):
 		_rot = (_rot + 1) % 4
 		get_viewport().set_input_as_handled()
 		return
@@ -952,7 +975,22 @@ func _unhandled_input(e: InputEvent) -> void:
 		var mb := e as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			var gp: Variant = _ground_point(mb.position)
+			if gp != null and tool.begins_with("terreno:"):
+				_terrain_at(gp)
+				_drag_build = true
+				get_viewport().set_input_as_handled()
+				return
+			if gp != null and tool.begins_with("prefab:"):
+				place_prefab(tool.trim_prefix("prefab:"), gp)
+				get_viewport().set_input_as_handled()
+				return
+			if gp != null and tool.begins_with("pieza:") and _rect_mode and String(PIECES[tool.trim_prefix("pieza:")][2]) == "muro":
+				_rect_from = cell_of(gp)
+				_drag_build = true
+				get_viewport().set_input_as_handled()
+				return
 			if gp != null and tool.begins_with("pieza:"):
+				_begin_action()
 				_build_at(gp)
 				_drag_build = true
 				get_viewport().set_input_as_handled()
@@ -1440,8 +1478,13 @@ func _repair_click(at: Vector3) -> bool:
 
 # trabajos del equipo: quien lleva la llave mantiene los objetos (el generador primero)
 func find_job(f: Figurita) -> Dictionary:
+	var plan_job := _plan_job(f)
 	if f.accessory != "llave":
-		return super.find_job(f)
+		return plan_job if not plan_job.is_empty() else super.find_job(f)
+	var broken := items.any(func(it: Dictionary) -> bool: return float(Ecology.WEAR.get(it["kind"], 0.0)) > 0.0 and not item_works(it))
+	if not broken and not plan_job.is_empty():
+		return plan_job
+	release(f) if not plan_job.is_empty() else null
 	if Demo.coins < REPAIR_COST:
 		return {}
 	var best: Variant = null
@@ -1466,18 +1509,28 @@ func find_job(f: Figurita) -> Dictionary:
 
 
 func job_valid(f: Figurita, job: Dictionary) -> bool:
+	if job["kind"] == "construir":
+		return job["piece"] in pieces and bool(job["piece"].get("plan", false))
 	if job["kind"] == "mantener":
 		return job["item"] in items and float(job["item"].get("wear", 1.0)) < 0.95
 	return super.job_valid(f, job)
 
 
 func job_target(f: Figurita, job: Dictionary) -> Vector3:
+	if job["kind"] == "construir":
+		return _cell_pos(job["piece"]["c"]) + Vector3(0.9, 0, 0.9)
 	if job["kind"] == "mantener":
 		return job["item"]["pos"]
 	return super.job_target(f, job)
 
 
 func finish_job(f: Figurita, job: Dictionary) -> void:
+	if job["kind"] == "construir":
+		if job["piece"] in pieces and bool(job["piece"].get("plan", false)):
+			finish_plan(job["piece"])
+			f.say("¡Uno más!", 0.8)
+		release(f)
+		return
 	if job["kind"] == "mantener":
 		if job["item"] in items:
 			repair_item(job["item"], f)
@@ -1653,6 +1706,33 @@ func _open_builder() -> void:
 			tool = "pieza:" + k
 			_tool_label.text = "Clic o arrastra para poner: %s. R: girar. Clic derecho: cancelar." % PIECES[k][0])
 		g.add_child(b)
+	var rect := Button.new()
+	rect.text = "Rectángulo: no"
+	rect.focus_mode = Control.FOCUS_NONE
+	rect.pressed.connect(func() -> void:
+		_rect_mode = not _rect_mode
+		rect.text = "Rectángulo: " + ("sí (arrastra de esquina a esquina)" if _rect_mode else "no"))
+	vb.add_child(rect)
+	var pt := Label.new()
+	pt.text = "PREFABRICADOS (los levanta el equipo)"
+	pt.add_theme_font_size_override("font_size", 13)
+	vb.add_child(pt)
+	var g2 := GridContainer.new()
+	g2.columns = 2
+	vb.add_child(g2)
+	for id in PREFABS:
+		var pb := Button.new()
+		pb.text = "%s · %d" % [PREFABS[id][0], prefab_price(id)]
+		pb.focus_mode = Control.FOCUS_NONE
+		pb.pressed.connect(func() -> void:
+			tool = "prefab:" + id
+			_tool_label.text = "Clic para poner el plano de %s. R: girar. Clic derecho: cancelar." % PREFABS[id][0])
+		g2.add_child(pb)
+	var ub := Button.new()
+	ub.text = "Deshacer (Ctrl+Z)"
+	ub.focus_mode = Control.FOCUS_NONE
+	ub.pressed.connect(undo)
+	vb.add_child(ub)
 	var q := Button.new()
 	q.text = "Quitar (devuelve la mitad)"
 	q.focus_mode = Control.FOCUS_NONE
@@ -1712,14 +1792,24 @@ func _build_at(at: Vector3) -> void:
 	sfx("metal", p, -12.0)
 
 
-func _add_piece(k: String, c: Vector2i, r: int, col: int) -> void:
-	var node := _piece_node(k, col, false)
+func _add_piece(k: String, c: Vector2i, r: int, col: int, plan := false) -> Dictionary:
+	var node := _piece_node(k, col, plan)
 	node.position = _cell_pos(c)
 	node.rotation.y = r * PI * 0.5
 	_items_root.add_child(node)
-	var pc := {"k": k, "c": c, "r": r, "col": col, "node": node}
+	var pc := {"k": k, "c": c, "r": r, "col": col, "node": node, "plan": plan}
 	pieces.append(pc)
-	var i := island.idx(_cell_pos(c))
+	if _action != null:
+		(_action as Array).append(pc)
+	if plan:
+		return pc
+	_register(pc)
+	return pc
+
+
+func _register(pc: Dictionary) -> void:
+	var i := island.idx(_cell_pos(pc["c"]))
+	var k: String = pc["k"]
 	match String(PIECES[k][2]):
 		"muro":
 			_walls[i] = pc
@@ -1747,7 +1837,7 @@ func _remove_at(at: Vector3) -> void:
 func _pieces_data() -> Array:
 	var out := []
 	for pc in pieces:
-		out.append({"k": pc["k"], "c": pc["c"], "r": pc["r"], "col": pc["col"]})
+		out.append({"k": pc["k"], "c": pc["c"], "r": pc["r"], "col": pc["col"], "plan": pc.get("plan", false)})
 	return out
 
 
@@ -1813,6 +1903,7 @@ static func _box(st: SurfaceTool, ctr: Vector3, sz: Vector3, c: Color) -> void:
 
 
 func _ghost_tick() -> void:
+	_prefab_ghost_tick()
 	var on := tool.begins_with("pieza:") and not possessed
 	if not on:
 		if _ghost:
@@ -1830,6 +1921,287 @@ func _ghost_tick() -> void:
 	if gp != null:
 		_ghost.position = _cell_pos(cell_of(gp))
 		_ghost.rotation.y = _rot * PI * 0.5
+
+
+# ------------------------------------------------------------------ prefabricados, rectángulo, deshacer, terreno
+## Prefabricados: se colocan como plano (vista previa entera, R gira) y el equipo los levanta pieza
+## por pieza, como en un RTS. Se pagan al poner el plano (10 % de descuento sobre las piezas sueltas).
+const PREFABS := {"refugio": ["Refugio 3×3", 3, 3, "pared", true, false], "caseta": ["Caseta 4×4", 4, 4, "ventana", true, false],
+	"garaje": ["Garaje 4×3", 4, 3, "pared", true, true], "recinto": ["Recinto 8×8", 8, 8, "valla", false, false]}
+var _rect_mode := false
+var _rect_from := Vector2i(-1, -1)
+var _undo: Array = []
+var _action: Variant = null
+var _brush := 2.0
+var _brush_t := 0.0
+var _terrain_win: PanelContainer
+var _prefab_ghost: Node3D
+var _prefab_ghost_key := ""
+
+
+## Lista de piezas [dx, dz, tipo, giro] de un prefabricado (sin girar).
+static func prefab_layout(id: String) -> Array:
+	var p: Array = PREFABS[id]
+	var w: int = p[1]
+	var h: int = p[2]
+	var wall: String = p[3]
+	var roof: bool = p[4]
+	var open_front: bool = p[5]
+	var out := []
+	for z in h:
+		for x in w:
+			var edge := x == 0 or z == 0 or x == w - 1 or z == h - 1
+			if edge:
+				if z == h - 1 and open_front:
+					pass
+				elif z == h - 1 and x == w / 2:
+					out.append([x, z, "puerta", 0])
+				elif wall == "ventana" and (x == 0 or x == w - 1) and z != 0 and z != h - 1:
+					out.append([x, z, "ventana", 1])
+				else:
+					out.append([x, z, "pared" if wall == "ventana" else wall, 0 if (z == 0 or z == h - 1) else 1])
+			if roof:
+				out.append([x, z, "techo", 0])
+	return out
+
+
+static func prefab_price(id: String) -> int:
+	var tot := 0
+	for e in prefab_layout(id):
+		tot += int(PIECES[e[2]][1])
+	return int(ceil(tot * 0.9))
+
+
+func _prefab_cells(id: String, at: Vector3, r: int) -> Array:
+	var p: Array = PREFABS[id]
+	var origin := cell_of(at) - Vector2i(int(p[1]) / 2, int(p[2]) / 2)
+	var out := []
+	for e in prefab_layout(id):
+		var d := Vector2i(int(e[0]), int(e[1])) - Vector2i(int(p[1]) / 2, int(p[2]) / 2)
+		for k in r:
+			d = Vector2i(-d.y, d.x)
+		out.append([cell_of(at) + d, String(e[2]), (int(e[3]) + r) % 4])
+	return out
+
+
+func place_prefab(id: String, at: Vector3) -> bool:
+	var price := prefab_price(id)
+	if Demo.coins < price:
+		event("No alcanzan los fondos (%d)." % price)
+		return false
+	Demo.coins -= price
+	_begin_action()
+	_action_cost = price
+	var n := 0
+	for e in _prefab_cells(id, at, _rot):
+		var c: Vector2i = e[0]
+		var p := _cell_pos(c)
+		if not island.in_map(p) or island.is_deep(p) or island.trunks.has(island.idx(p)):
+			continue
+		if _layer_has(c, String(PIECES[e[1]][2])) != null:
+			continue
+		_add_piece(e[1], c, e[2], _col, true)
+		n += 1
+	_end_action()
+	sfx("ui", at, -4.0)
+	event("Plano de %s listo: el equipo lo va a construir (%d piezas)." % [String(PREFABS[id][0]).to_lower(), n])
+	log_day(1, "Empezamos a construir: %s." % String(PREFABS[id][0]).to_lower())
+	counters["prefab"] = counters.get("prefab", 0) + 1
+	return true
+
+
+func _plan_job(f: Figurita) -> Dictionary:
+	var best: Variant = null
+	var bd := INF
+	var bk := ""
+	for pc in pieces:
+		if not bool(pc.get("plan", false)):
+			continue
+		var key := "pl%d" % (pc["node"] as Node).get_instance_id()
+		if _is_reserved(key):
+			continue
+		var d := f.pos.distance_to(_cell_pos(pc["c"]))
+		if d < bd:
+			bd = d
+			best = pc
+			bk = key
+	if best == null:
+		return {}
+	return _reserve(f, {"kind": "construir", "key": bk, "piece": best, "time": 1.0, "reach": 1.9})
+
+
+func finish_plan(pc: Dictionary) -> void:
+	var old: Node3D = pc["node"]
+	var node := _piece_node(pc["k"], int(pc["col"]), false)
+	node.position = old.position
+	node.rotation = old.rotation
+	_items_root.add_child(node)
+	old.queue_free()
+	pc["node"] = node
+	pc["plan"] = false
+	_register(pc)
+	sfx("metal", node.position, -14.0)
+	juice.dust(node.position, 3, 0.4)
+	if not pieces.any(func(x: Dictionary) -> bool: return bool(x.get("plan", false))):
+		event("¡El equipo terminó de construir!")
+
+
+func _prefab_ghost_tick() -> void:
+	var on := tool.begins_with("prefab:") and not possessed
+	var gp: Variant = _ground_point(get_viewport().get_mouse_position()) if on else null
+	var key := "%s%d%d" % [tool, _rot, _col]
+	if not on or gp == null:
+		if _prefab_ghost:
+			_prefab_ghost.visible = false
+		return
+	if _prefab_ghost == null or _prefab_ghost_key != key:
+		if _prefab_ghost:
+			_prefab_ghost.queue_free()
+		_prefab_ghost = Node3D.new()
+		_prefab_ghost_key = key
+		add_child(_prefab_ghost)
+		for e in _prefab_cells(tool.trim_prefix("prefab:"), Vector3.ZERO, _rot):
+			var mi := _piece_node(e[1], _col, true)
+			var c: Vector2i = e[0]
+			mi.position = Vector3(c.x, 0, c.y)
+			mi.rotation.y = int(e[2]) * PI * 0.5
+			_prefab_ghost.add_child(mi)
+	_prefab_ghost.visible = true
+	var base := cell_of(gp)
+	_prefab_ghost.position = Vector3(base.x + 0.5, ground(gp), base.y + 0.5)
+
+
+## Rectángulo de muro de A a B (las paredes se giran solas según el lado).
+func _build_rect(a: Vector2i, b: Vector2i) -> void:
+	var k := tool.trim_prefix("pieza:")
+	var x0 := mini(a.x, b.x)
+	var x1 := maxi(a.x, b.x)
+	var z0 := mini(a.y, b.y)
+	var z1 := maxi(a.y, b.y)
+	_begin_action()
+	var keep := _rot
+	for z in range(z0, z1 + 1):
+		for x in range(x0, x1 + 1):
+			if x != x0 and x != x1 and z != z0 and z != z1:
+				continue
+			_rot = 0 if (z == z0 or z == z1) else 1
+			_build_at(Vector3(x + 0.5, 0, z + 0.5))
+	_rot = keep
+	_end_action()
+
+
+var _action_cost := -1
+
+
+func _begin_action() -> void:
+	_action = []
+	_action_cost = -1
+
+
+func _end_action() -> void:
+	if _action != null and not (_action as Array).is_empty():
+		_undo.append([_action, _action_cost])
+		if _undo.size() > 30:
+			_undo.pop_front()
+	_action = null
+
+
+## Ctrl+Z: deshace la última construcción (devuelve todo lo pagado).
+func undo() -> void:
+	if _action != null:
+		_end_action()
+	if _undo.is_empty():
+		event("No hay nada que deshacer.")
+		return
+	var last: Array = _undo.pop_back()
+	var refund := 0
+	for pc: Dictionary in last[0]:
+		if not pc in pieces:
+			continue
+		var i := island.idx(_cell_pos(pc["c"]))
+		if _walls.get(i) == pc:
+			_walls.erase(i)
+		if _roofs.get(i) == pc:
+			_roofs.erase(i)
+		(pc["node"] as Node).queue_free()
+		pieces.erase(pc)
+		refund += int(PIECES[pc["k"]][1])
+	if int(last[1]) >= 0:
+		refund = int(last[1])
+	Demo.coins += refund
+	event("Deshecho (+%d fondos)." % refund)
+
+
+func _open_terrain() -> void:
+	if _terrain_win:
+		_terrain_win.queue_free()
+		_terrain_win = null
+		return
+	_terrain_win = PanelContainer.new()
+	_terrain_win.add_theme_stylebox_override("panel", Demo.panel_style())
+	_terrain_win.theme = Demo.ui_theme()
+	_terrain_win.anchor_left = 1.0
+	_terrain_win.anchor_right = 1.0
+	_terrain_win.anchor_top = 0.5
+	_terrain_win.anchor_bottom = 0.5
+	_terrain_win.offset_left = -500
+	_terrain_win.offset_right = -250
+	_terrain_win.offset_top = 40
+	var vb := VBoxContainer.new()
+	_terrain_win.add_child(vb)
+	var t := Label.new()
+	t.text = "TERRENO (arrastra para pintar · 1 fondo)"
+	t.add_theme_color_override("font_color", UI_COLOR)
+	t.add_theme_font_size_override("font_size", 13)
+	vb.add_child(t)
+	var g := GridContainer.new()
+	g.columns = 2
+	vb.add_child(g)
+	var tools := [["Subir", "terreno:subir"], ["Bajar", "terreno:bajar"], ["Aplanar", "terreno:aplanar"], ["Agua", "terreno:agua"]]
+	for b in [Ecology.B.PRADERA, Ecology.B.BOSQUE, Ecology.B.PANTANO, Ecology.B.ARENAL, Ecology.B.PLAYA, Ecology.B.MONTANA]:
+		tools.append([String(Ecology.BIOME_NAMES[b]), "terreno:bioma:%d" % b])
+	for e in tools:
+		var bt := Button.new()
+		bt.text = e[0]
+		bt.focus_mode = Control.FOCUS_NONE
+		var tt: String = e[1]
+		bt.pressed.connect(func() -> void:
+			tool = tt
+			_tool_label.text = "Arrastra sobre la isla: %s. Clic derecho: cancelar." % e[0])
+		g.add_child(bt)
+	var row := HBoxContainer.new()
+	vb.add_child(row)
+	var lb := Label.new()
+	lb.text = "Pincel: %d" % int(_brush)
+	var minus := Button.new()
+	minus.text = "−"
+	minus.focus_mode = Control.FOCUS_NONE
+	minus.pressed.connect(func() -> void:
+		_brush = maxf(1.0, _brush - 1.0)
+		lb.text = "Pincel: %d" % int(_brush))
+	var plus := Button.new()
+	plus.text = "+"
+	plus.focus_mode = Control.FOCUS_NONE
+	plus.pressed.connect(func() -> void:
+		_brush = minf(8.0, _brush + 1.0)
+		lb.text = "Pincel: %d" % int(_brush))
+	row.add_child(minus)
+	row.add_child(lb)
+	row.add_child(plus)
+	_ui_layer.add_child(_terrain_win)
+
+
+func _terrain_at(at: Vector3) -> void:
+	_brush_t = _t_live
+	if Demo.coins < 1:
+		event("No alcanzan los fondos.")
+		return
+	Demo.coins -= 1
+	var parts := tool.split(":")
+	var mode: String = parts[1]
+	var arg := int(parts[2]) if parts.size() > 2 else 0
+	island.brush(at, _brush, mode, arg)
+	counters["terreno"] = counters.get("terreno", 0) + 1
 
 
 ## Un dino contra una puerta: no pasa. Salvo un raptor que aprendió a vigilar la cerca: a veces la abre.
@@ -1958,7 +2330,7 @@ func save_game(path := "") -> bool:
 	var data := {"v": SAVE_VERSION, "seed": Demo.reserve_seed, "hour": hour, "day": day_n, "coins": Demo.coins,
 		"done": done_encargos, "births": births, "encargos": encargos.duplicate(true), "herds": hs, "items": its,
 		"jeep": [jeep.position, jeep.heading] if jeep else [], "dex": Demo.dex.duplicate(true),
-		"photos": save_photos(path), "size": IslandGen.N, "pieces": _pieces_data(), "crew": crew, "pending": _pending_crew, "weather": weather, "weather_t": weather_t,
+		"photos": save_photos(path), "size": IslandGen.N, "creative": Demo.reserve_creative, "edits": island.edits.duplicate(), "pieces": _pieces_data(), "crew": crew, "pending": _pending_crew, "weather": weather, "weather_t": weather_t,
 		"season": season, "diary": diary.duplicate(true), "today": _today.duplicate(true), "stats": _stats.duplicate(), "fecha": Time.get_datetime_string_from_system(false, true)}
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
@@ -2019,7 +2391,7 @@ func _restore(data: Dictionary) -> void:
 		_spawn_item(String(it["kind"]), it["pos"], (it.get("plants", []) as Array).duplicate(true))
 		items[-1]["wear"] = float(it.get("wear", 1.0))
 	for pd: Dictionary in data.get("pieces", []):
-		_add_piece(String(pd["k"]), pd["c"], int(pd["r"]), int(pd["col"]))
+		_add_piece(String(pd["k"]), pd["c"], int(pd["r"]), int(pd["col"]), bool(pd.get("plan", false)))
 	if _generator() == null:
 		_spawn_item("generador", clamp_to_map(island.camp + Vector3(5.5, 0, -6.0)))
 	if data.has("crew"):

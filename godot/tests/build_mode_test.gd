@@ -11,6 +11,9 @@ var phase := 0
 var fails: Array[String] = []
 var gen_ms := 0
 var n_pieces := 0
+var plans0 := 0
+var lv_t := 0
+var t_p := Vector3.ZERO
 
 
 func _initialize() -> void:
@@ -64,7 +67,34 @@ func _process(delta: float) -> bool:
 				var before: int = Demo.coins
 				m._remove_at(door_c)
 				_check(m.pieces.size() == 2 and Demo.coins == before + 3, "quitar devuelve la mitad")
-				_check(m.save_game(), "guarda con piezas")
+				var n0: int = m.pieces.size()
+				var c0: int = Demo.coins
+				var a: Vector2i = m.cell_of(c) + Vector2i(4, -10)
+				m.tool = "pieza:valla"
+				m._build_rect(a, a + Vector2i(3, 2))
+				_check(m.pieces.size() - n0 == 10, "rectángulo de vallas 4×3 = 10 piezas (%d)" % (m.pieces.size() - n0))
+				m.undo()
+				_check(m.pieces.size() == n0 and Demo.coins == c0, "deshacer quita todo y devuelve los fondos")
+				var pp: Vector3 = m.clamp_to_map(m.island.camp + Vector3(9, 0, 10))
+				_check(m.place_prefab("refugio", pp), "pone el plano de un refugio")
+				plans0 = m.pieces.filter(func(x: Dictionary) -> bool: return x["plan"]).size()
+				_check(plans0 >= 15, "el plano tiene sus piezas (%d)" % plans0)
+				var tp: Vector3 = m.clamp_to_map(m.island.camp + Vector3(-20, 0, -18))
+				var lv0: int = m.island.level_at(tp)
+				m.tool = "terreno:subir"
+				m._terrain_at(tp)
+				_check(m.island.level_at(tp) == lv0 + 1 and not m.island.edits.is_empty(), "el pincel sube el terreno")
+				lv_t = m.island.level_at(tp)
+				t_p = tp
+				m.tool = ""
+				phase = 10
+				t = 0.0
+		10:
+			if t > 40.0:
+				var left: int = m.pieces.filter(func(x: Dictionary) -> bool: return x["plan"]).size()
+				_check(left < plans0, "el equipo levanta el plano (quedan %d de %d)" % [left, plans0])
+				n_pieces = m.pieces.size()
+				_check(m.save_game(), "guarda con piezas y planos")
 				m.queue_free()
 				phase = 1
 				t = 0.0
@@ -79,7 +109,30 @@ func _process(delta: float) -> bool:
 		2:
 			if t > 0.3:
 				_check(IslandGen.N == 288, "al continuar vuelve el tamaño guardado")
-				_check(m.pieces.size() == 2 and m._walls.size() == 1, "las piezas vuelven al cargar")
+				_check(m.pieces.size() == n_pieces, "las piezas y planos vuelven al cargar (%d)" % m.pieces.size())
+				_check(m.island.level_at(t_p) == lv_t, "el terreno editado vuelve al cargar")
+				m.queue_free()
+				phase = 3
+				t = 0.0
+		3:
+			if t > 0.2:
+				Demo.reserve_continue = false
+				Demo.reserve_creative = true
+				Demo.reserve_size = 160
+				m = load("res://scenes/reserva.tscn").instantiate()
+				root.add_child(m)
+				phase = 4
+				t = 0.0
+		4:
+			if t > 0.5:
+				_check(Demo.coins == 99999, "modo creativo: fondos sin límite")
+				var lv: Dictionary = {}
+				for i in 200:
+					var p: Vector3 = m.island.camp + Vector3(randf_range(-30, 30), 0, randf_range(-30, 30))
+					if m.island.in_map(p) and not m.island.is_deep(p):
+						lv[m.island.level_at(p)] = true
+				_check(lv.size() <= 2, "modo creativo: isla plana")
+				Demo.reserve_creative = false
 				print("RESULTADO: " + ("OK" if fails.is_empty() else "FALLA (%d)" % fails.size()))
 				quit(0 if fails.is_empty() else 1)
 	return false

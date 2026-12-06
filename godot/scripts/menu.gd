@@ -227,6 +227,12 @@ func _build_menu() -> void:
 		Demo.reserve_size = sizes[(sizes.find(Demo.reserve_size) + 1) % sizes.size()]
 		size_b.text = _size_text())
 	_main.add_child(size_b)
+	var cre_b := Demo.big_button("", func() -> void: pass)
+	cre_b.text = "Modo de isla nueva: " + ("creativo (plana, fondos sin límite)" if Demo.reserve_creative else "normal")
+	cre_b.pressed.connect(func() -> void:
+		Demo.reserve_creative = not Demo.reserve_creative
+		cre_b.text = "Modo de isla nueva: " + ("creativo (plana, fondos sin límite)" if Demo.reserve_creative else "normal"))
+	_main.add_child(cre_b)
 	_main.add_child(Demo.big_button("Modo libre", _free))
 	_main.add_child(Demo.big_button("Laboratorio de híbridos", func() -> void: _go(Demo.LAB)))
 	_main.add_child(Demo.big_button("Ajustes", _settings))

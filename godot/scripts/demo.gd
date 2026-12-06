@@ -31,6 +31,7 @@ static var intro_seen := false            # la intro con avisos sale una vez por
 static var reserve_continue := false       # la próxima reserva carga el guardado en vez de una isla nueva
 static var reserve_save_path := "user://reserva.sav"
 static var reserve_size := 224             # lado de la isla nueva en metros: 160 chica, 224 mediana, 288 grande
+static var reserve_creative := false         # isla plana y fondos sin límite (modo creativo)
 
 
 static func new_game() -> void:

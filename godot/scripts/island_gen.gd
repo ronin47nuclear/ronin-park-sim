@@ -21,9 +21,13 @@ var plants := {}                    # tipo -> Array[Transform3D]
 var canopy := {}                     # columna -> Vector2(alto mínimo, máximo) de copas (tapan fotos)
 var trunks := {}                     # columnas con tronco de árbol (no se atraviesan)
 var _rng := RandomNumberGenerator.new()
+var flat := false                   # isla plana para construir (modo creativo)
+var edits := {}                     # columna -> [escalón, bioma] cambiados con el editor
+var _chunks := {}                   # Vector2i(cx, cz) -> MeshInstance3D
 
 
-func generate(s: int) -> void:
+func generate(s: int, flat_island := false) -> void:
+	flat = flat_island
 	seed_value = s
 	_rng.seed = s
 	level.resize(N * N)
@@ -40,6 +44,8 @@ func generate(s: int) -> void:
 			var mask := 1.0 - smoothstep(0.5, 0.95, d)
 			var e := (ne.get_noise_2d(x, z) * 0.5 + 0.5) * 0.85 + 0.3
 			var lv := int(floor(e * mask * 15.0))
+			if flat:
+				lv = WL + 1 if d < 0.62 else (WL if d < 0.7 else 0)
 			level[z * N + x] = clampi(lv, 0, 14)
 	_water_distance()
 	for z in N:
@@ -52,6 +58,8 @@ func generate(s: int) -> void:
 				b = B.AGUA
 			elif lv <= WL and _near_sea(x, z):
 				b = B.PLAYA
+			elif flat:
+				b = B.PRADERA
 			elif lv >= 11:
 				b = B.MONTANA
 			elif m > 0.64 and lv <= WL + 3:
@@ -291,6 +299,7 @@ func build_nodes(parent: Node3D) -> void:
 			mi.mesh = _chunk_mesh(cx, cz)
 			mi.material_override = mat
 			parent.add_child(mi)
+			_chunks[Vector2i(cx, cz)] = mi
 	# agua: un plano grande, apenas transparente
 	var w := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
@@ -319,6 +328,64 @@ func build_nodes(parent: Node3D) -> void:
 		mmi.material_override = mat
 		mmi.set_meta("plant", t)
 		parent.add_child(mmi)
+
+
+# ------------------------------------------------------------------ editor de isla
+## Pincel del editor: "subir", "bajar", "aplanar" (al escalón del centro), "agua" o "bioma" (arg = bioma).
+func brush(p: Vector3, r: float, mode: String, arg := 0) -> void:
+	var cx := int(floor(p.x))
+	var cz := int(floor(p.z))
+	var ri := int(ceil(r))
+	var target := level_at(p)
+	for dz in range(-ri, ri + 1):
+		for dx in range(-ri, ri + 1):
+			var x := cx + dx
+			var z := cz + dz
+			if x < 2 or z < 2 or x > N - 3 or z > N - 3 or Vector2(dx, dz).length() > r:
+				continue
+			var i := z * N + x
+			var lv := level[i]
+			var b := int(biome[i])
+			match mode:
+				"subir":
+					lv += 1
+				"bajar":
+					lv -= 1
+				"aplanar":
+					lv = target
+				"agua":
+					lv = WL - 2
+			lv = clampi(lv, 0, 14)
+			if lv < WL:
+				b = B.AGUA
+			elif mode == "bioma":
+				b = arg
+			elif b == B.AGUA:
+				b = B.PLAYA if lv == WL else B.PRADERA
+			level[i] = lv
+			biome[i] = b
+			edits[i] = [lv, b]
+	rebuild_area(cx, cz, ri + 1)
+
+
+func rebuild_area(x: int, z: int, r: int) -> void:
+	for key: Vector2i in _chunks:
+		if x + r + 1 >= key.x and x - r - 1 < key.x + CHUNK and z + r + 1 >= key.y and z - r - 1 < key.y + CHUNK:
+			(_chunks[key] as MeshInstance3D).mesh = _chunk_mesh(key.x, key.y)
+
+
+## Recalcula la distancia al agua (después de una pincelada).
+func refresh_water() -> void:
+	_water_distance()
+
+
+## Aplica los cambios guardados del editor (antes de armar las mallas).
+func apply_edits(e: Dictionary) -> void:
+	for i in e:
+		level[int(i)] = int(e[i][0])
+		biome[int(i)] = int(e[i][1])
+	edits = e.duplicate(true)
+	_water_distance()
 
 
 func _tile_color(x: int, z: int) -> Color:
