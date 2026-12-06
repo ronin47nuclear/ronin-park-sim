@@ -832,8 +832,11 @@ func _is_reserved(key: String) -> bool:
 		_blocked.erase(key)
 	if not _reserved.has(key):
 		return false
-	var f: Figurita = _reserved[key]
-	return is_instance_valid(f) and f.job.get("key", "") == key
+	var f: Variant = _reserved[key]
+	if not is_instance_valid(f):
+		_reserved.erase(key)
+		return false
+	return (f as Figurita).job.get("key", "") == key
 
 
 func release(f: Figurita) -> void:

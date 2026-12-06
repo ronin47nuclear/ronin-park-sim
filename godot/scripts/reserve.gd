@@ -332,6 +332,8 @@ func _process(delta: float) -> void:
 	_ghost_tick()
 	if Demo.reserve_creative:
 		Demo.coins = 99999
+	else:
+		_survival_tick(delta)
 	_apply_light()
 	_tools_panel.visible = not (photo._card and photo._card.visible) and not photo.active
 	for h in herds:
@@ -775,6 +777,25 @@ func _build_tools() -> void:
 	rel.focus_mode = Control.FOCUS_NONE
 	rel.pressed.connect(_open_picker)
 	_tools_box.add_child(rel)
+	if survival():
+		_mats_label = Label.new()
+		_mats_label.add_theme_font_size_override("font_size", 13)
+		_mats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_mats_label.custom_minimum_size = Vector2(190, 0)
+		_tools_box.add_child(_mats_label)
+		_tools_box.move_child(_mats_label, 0)
+		var hv := Button.new()
+		hv.text = "Recolectar (marca)"
+		hv.focus_mode = Control.FOCUS_NONE
+		hv.pressed.connect(func() -> void:
+			tool = "recolectar"
+			_tool_label.text = "Clic en árboles, rocas, helechos o arbustos: el equipo los recolecta. Metido en una figurita: G recoge a mano.")
+		_tools_box.add_child(hv)
+		var cr := Button.new()
+		cr.text = "Mesa de trabajo…"
+		cr.focus_mode = Control.FOCUS_NONE
+		cr.pressed.connect(_open_craft)
+		_tools_box.add_child(cr)
 	var ter := Button.new()
 	ter.text = "Terreno…"
 	ter.focus_mode = Control.FOCUS_NONE
@@ -959,6 +980,15 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif gpm != null and tool.begins_with("terreno:") and _t_live - _brush_t > 0.09:
 			_terrain_at(gpm)
 		return
+	if e is InputEventKey and e.pressed and not e.echo and possessed and survival():
+		if (e as InputEventKey).keycode == KEY_G:
+			hand_harvest()
+			get_viewport().set_input_as_handled()
+			return
+		if (e as InputEventKey).keycode == KEY_B:
+			flare()
+			get_viewport().set_input_as_handled()
+			return
 	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_Z and (e as InputEventKey).ctrl_pressed:
 		undo()
 		get_viewport().set_input_as_handled()
@@ -975,6 +1005,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		var mb := e as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			var gp: Variant = _ground_point(mb.position)
+			if gp != null and tool == "recolectar":
+				_mark_area(gp)
+				get_viewport().set_input_as_handled()
+				return
 			if gp != null and tool.begins_with("terreno:"):
 				_terrain_at(gp)
 				_drag_build = true
@@ -1137,6 +1171,13 @@ func add_crew(n: String, role: String, look: Array, at: Vector3, acc := "") -> F
 ## aburrimiento y buena parte del estrés. Mañana llega un reemplazo en el bote de suministros.
 func kill_figure(f: Figurita, by: WildDino, h: Dictionary) -> void:
 	if not is_instance_valid(f) or not f in figures:
+		return
+	if f == possessed and int(tools_owned.get("lanza", 0)) > 0 and is_instance_valid(by):
+		tools_owned["lanza"] = int(tools_owned["lanza"]) - 1
+		_set_do(h, "huir", by.pos + (by.pos - f.pos).normalized() * 22.0, 6.0)
+		f.say("¡Atrás!", 1.2)
+		juice.dust(f.pos, 5, 0.6)
+		event("La lanza espantó al %s (se rompió)." % String(h["sp"]))
 		return
 	if possessed == f:
 		unpossess()
@@ -1480,7 +1521,10 @@ func _repair_click(at: Vector3) -> bool:
 func find_job(f: Figurita) -> Dictionary:
 	var plan_job := _plan_job(f)
 	if f.accessory != "llave":
-		return plan_job if not plan_job.is_empty() else super.find_job(f)
+		if not plan_job.is_empty():
+			return plan_job
+		var hj := _harvest_job(f)
+		return hj if not hj.is_empty() else super.find_job(f)
 	var broken := items.any(func(it: Dictionary) -> bool: return float(Ecology.WEAR.get(it["kind"], 0.0)) > 0.0 and not item_works(it))
 	if not broken and not plan_job.is_empty():
 		return plan_job
@@ -1509,6 +1553,8 @@ func find_job(f: Figurita) -> Dictionary:
 
 
 func job_valid(f: Figurita, job: Dictionary) -> bool:
+	if job["kind"] == "recolectar":
+		return _find_mark(job["t"], job["k"]) >= 0 and island.plant_alive(job["t"], job["k"])
 	if job["kind"] == "construir":
 		return job["piece"] in pieces and bool(job["piece"].get("plan", false))
 	if job["kind"] == "mantener":
@@ -1517,6 +1563,8 @@ func job_valid(f: Figurita, job: Dictionary) -> bool:
 
 
 func job_target(f: Figurita, job: Dictionary) -> Vector3:
+	if job["kind"] == "recolectar":
+		return island.plant_pos(job["t"], job["k"])
 	if job["kind"] == "construir":
 		return _cell_pos(job["piece"]["c"]) + Vector3(0.9, 0, 0.9)
 	if job["kind"] == "mantener":
@@ -1525,6 +1573,10 @@ func job_target(f: Figurita, job: Dictionary) -> Vector3:
 
 
 func finish_job(f: Figurita, job: Dictionary) -> void:
+	if job["kind"] == "recolectar":
+		harvest(job["t"], job["k"], f)
+		release(f)
+		return
 	if job["kind"] == "construir":
 		if job["piece"] in pieces and bool(job["piece"].get("plan", false)):
 			finish_plan(job["piece"])
@@ -1700,7 +1752,7 @@ func _open_builder() -> void:
 	vb.add_child(g)
 	for k in PIECES:
 		var b := Button.new()
-		b.text = "%s · %d" % [PIECES[k][0], int(PIECES[k][1])]
+		b.text = "%s · %s" % [PIECES[k][0], cost_text(piece_cost(k))]
 		b.focus_mode = Control.FOCUS_NONE
 		b.pressed.connect(func() -> void:
 			tool = "pieza:" + k
@@ -1722,7 +1774,7 @@ func _open_builder() -> void:
 	vb.add_child(g2)
 	for id in PREFABS:
 		var pb := Button.new()
-		pb.text = "%s · %d" % [PREFABS[id][0], prefab_price(id)]
+		pb.text = "%s · %s" % [PREFABS[id][0], cost_text(prefab_cost(id))]
 		pb.focus_mode = Control.FOCUS_NONE
 		pb.pressed.connect(func() -> void:
 			tool = "prefab:" + id
@@ -1781,12 +1833,12 @@ func _build_at(at: Vector3) -> void:
 		return
 	if _layer_has(c, String(PIECES[k][2])) != null:
 		return
-	var price := int(PIECES[k][1])
-	if Demo.coins < price:
-		event("No alcanzan los fondos (%d)." % price)
+	var cost := piece_cost(k)
+	if not can_pay(cost):
+		event("Faltan materiales: %s." % cost_text(cost))
 		_drag_build = false
 		return
-	Demo.coins -= price
+	add_cost(cost, -1.0)
 	_add_piece(k, c, _rot, _col)
 	counters["build"] = counters.get("build", 0) + 1
 	sfx("metal", p, -12.0)
@@ -1829,7 +1881,7 @@ func _remove_at(at: Vector3) -> void:
 				_roofs.erase(i)
 			(pc["node"] as Node).queue_free()
 			pieces.erase(pc)
-			Demo.coins += int(PIECES[pc["k"]][1]) / 2
+			add_cost(piece_cost(pc["k"]), 0.5)
 			sfx("escombros", _cell_pos(c), -8.0)
 			return
 
@@ -1985,13 +2037,13 @@ func _prefab_cells(id: String, at: Vector3, r: int) -> Array:
 
 
 func place_prefab(id: String, at: Vector3) -> bool:
-	var price := prefab_price(id)
-	if Demo.coins < price:
-		event("No alcanzan los fondos (%d)." % price)
+	var cost := prefab_cost(id)
+	if not can_pay(cost):
+		event("Faltan materiales: %s." % cost_text(cost))
 		return false
-	Demo.coins -= price
+	add_cost(cost, -1.0)
 	_begin_action()
-	_action_cost = price
+	_action_cost = cost
 	var n := 0
 	for e in _prefab_cells(id, at, _rot):
 		var c: Vector2i = e[0]
@@ -2090,7 +2142,7 @@ func _build_rect(a: Vector2i, b: Vector2i) -> void:
 	_end_action()
 
 
-var _action_cost := -1
+var _action_cost: Variant = -1
 
 
 func _begin_action() -> void:
@@ -2114,7 +2166,7 @@ func undo() -> void:
 		event("No hay nada que deshacer.")
 		return
 	var last: Array = _undo.pop_back()
-	var refund := 0
+	var refund := {}
 	for pc: Dictionary in last[0]:
 		if not pc in pieces:
 			continue
@@ -2125,11 +2177,13 @@ func undo() -> void:
 			_roofs.erase(i)
 		(pc["node"] as Node).queue_free()
 		pieces.erase(pc)
-		refund += int(PIECES[pc["k"]][1])
-	if int(last[1]) >= 0:
-		refund = int(last[1])
-	Demo.coins += refund
-	event("Deshecho (+%d fondos)." % refund)
+		var pcost := piece_cost(pc["k"])
+		for mk in pcost:
+			refund[mk] = int(refund.get(mk, 0)) + int(pcost[mk])
+	if last[1] is Dictionary:
+		refund = last[1]
+	add_cost(refund, 1.0)
+	event("Deshecho (+%s)." % cost_text(refund))
 
 
 func _open_terrain() -> void:
@@ -2213,6 +2267,247 @@ func _terrain_at(at: Vector3) -> void:
 		if Vector2(pn.position.x - at.x, pn.position.z - at.z).length() <= reach:
 			pn.position.y = ground(pn.position)
 	counters["terreno"] = counters.get("terreno", 0) + 1
+
+
+# ------------------------------------------------------------------ supervivencia: recursos y crafteo
+## Reglas de la Isla: Supervivencia (materiales, hambre) o Creativo (todo libre).
+const HARVEST := {"conifera": ["madera", 3], "frondoso": ["madera", 3], "seco": ["madera", 1], "roca": ["piedra", 2],
+	"helecho": ["fibra", 1], "junco": ["fibra", 1], "arbusto": ["comida", 2], "cicada": ["comida", 1]}
+const PIECE_MATS := {"pared": {"madera": 2}, "ventana": {"madera": 2, "fibra": 1}, "puerta": {"madera": 3},
+	"valla": {"madera": 1}, "suelo": {"piedra": 1}, "techo": {"madera": 1, "fibra": 1}}
+const RECIPES := {"hacha": ["Hacha", {"madera": 3, "piedra": 2}, "talar el doble de rápido"],
+	"pico": ["Pico", {"madera": 2, "piedra": 3}, "picar piedra el doble de rápido"],
+	"lanza": ["Lanza", {"madera": 2, "piedra": 1, "fibra": 1}, "si un dino atrapa a tu figurita, lo espanta (se rompe)"],
+	"bengala": ["Bengala", {"fibra": 2, "piedra": 1}, "metido en una figurita, B: los dinos cercanos huyen"]}
+const EAT_EVERY := 90.0
+var mats := {"madera": 12, "piedra": 4, "fibra": 2, "comida": 8}
+var tools_owned := {}
+var _marks: Array = []        # [tipo, índice, marcador]
+var _hungry := false
+var _eat_t := 0.0
+var _mats_label: Label
+var _craft_win: PanelContainer
+
+
+func survival() -> bool:
+	return not Demo.reserve_creative
+
+
+func piece_cost(k: String) -> Dictionary:
+	return {"fondos": int(PIECES[k][1])} if Demo.reserve_creative else (PIECE_MATS[k] as Dictionary)
+
+
+func prefab_cost(id: String) -> Dictionary:
+	var tot := {}
+	for e in prefab_layout(id):
+		var c := piece_cost(String(e[2]))
+		for m in c:
+			tot[m] = int(tot.get(m, 0)) + int(c[m])
+	for m in tot:
+		tot[m] = int(ceil(int(tot[m]) * 0.9))
+	return tot
+
+
+func can_pay(c: Dictionary) -> bool:
+	for m in c:
+		var have: int = Demo.coins if m == "fondos" else int(mats.get(m, 0))
+		if have < int(c[m]):
+			return false
+	return true
+
+
+## Suma (f > 0) o cobra (f < 0) un costo.
+func add_cost(c: Dictionary, f: float) -> void:
+	for m in c:
+		var d := int(floor(absf(f) * int(c[m]))) * (1 if f > 0.0 else -1)
+		if m == "fondos":
+			Demo.coins += d
+		else:
+			mats[m] = int(mats.get(m, 0)) + d
+
+
+static func cost_text(c: Dictionary) -> String:
+	var parts := []
+	for m in c:
+		parts.append("%d %s" % [int(c[m]), m])
+	return ", ".join(parts) if not parts.is_empty() else "gratis"
+
+
+func _survival_tick(delta: float) -> void:
+	_eat_t += delta
+	if _eat_t >= EAT_EVERY:
+		_eat_t = 0.0
+		var need := figures.filter(func(f: Figurita) -> bool: return not f.turista).size()
+		if int(mats["comida"]) >= need:
+			mats["comida"] = int(mats["comida"]) - need
+			if _hungry:
+				event("El equipo comió y vuelve a trabajar a buen ritmo.")
+			_hungry = false
+		else:
+			mats["comida"] = 0
+			if not _hungry:
+				event("¡El equipo tiene hambre! Recolecta bayas (arbustos y cícadas): mientras, trabajan más lento.")
+				log_day(1, "Pasamos hambre.")
+			_hungry = true
+	if _mats_label:
+		_mats_label.text = "Madera %d · Piedra %d\nFibra %d · Comida %d%s" % [mats["madera"], mats["piedra"], mats["fibra"], mats["comida"], "\n¡HAMBRE!" if _hungry else ""]
+
+
+func _find_mark(t: String, k: int) -> int:
+	for i in _marks.size():
+		if _marks[i][0] == t and int(_marks[i][1]) == k:
+			return i
+	return -1
+
+
+func _mark(t: String, k: int) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.12, 0.9, 0.12)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.82, 0.15)
+	mat.emission_enabled = true
+	mat.emission = Color(0.6, 0.45, 0.0)
+	bm.material = mat
+	mi.mesh = bm
+	mi.position = island.plant_pos(t, k) + Vector3(0.35, 0.45, 0.35)
+	_items_root.add_child(mi)
+	_marks.append([t, k, mi])
+
+
+func _unmark(t: String, k: int) -> void:
+	var i := _find_mark(t, k)
+	if i >= 0:
+		(_marks[i][2] as Node).queue_free()
+		_marks.remove_at(i)
+
+
+func _mark_area(at: Vector3) -> void:
+	var n := 0
+	for e in island.plants_in(at, 3.0, HARVEST.keys()):
+		if _find_mark(e[0], e[1]) < 0:
+			_mark(e[0], e[1])
+			n += 1
+	if n == 0:
+		event("Aquí no hay nada para recolectar (árboles, rocas, helechos, arbustos).")
+	else:
+		sfx("ui", at, -8.0)
+		counters["marcar"] = counters.get("marcar", 0) + 1
+
+
+func _harvest_job(f: Figurita) -> Dictionary:
+	var best: Array = []
+	var bd := INF
+	for m in _marks:
+		var key := "hv%s_%d" % [m[0], m[1]]
+		if _is_reserved(key) or not island.plant_alive(m[0], m[1]):
+			continue
+		var d := f.pos.distance_to(island.plant_pos(m[0], m[1]))
+		if d < bd:
+			bd = d
+			best = m
+	if best.is_empty():
+		return {}
+	var what: String = HARVEST[best[0]][0]
+	var time := 2.2
+	if what == "madera" and tools_owned.has("hacha") or what == "piedra" and tools_owned.has("pico"):
+		time *= 0.5
+	if _hungry:
+		time *= 2.0
+	return _reserve(f, {"kind": "recolectar", "key": "hv%s_%d" % [best[0], best[1]], "t": best[0], "k": best[1], "time": time, "reach": 1.3})
+
+
+func harvest(t: String, k: int, by: Figurita) -> void:
+	if not island.plant_alive(t, k):
+		return
+	var at := island.plant_pos(t, k)
+	island.remove_plant(t, k)
+	_unmark(t, k)
+	var y: Array = HARVEST[t]
+	mats[y[0]] = int(mats.get(y[0], 0)) + int(y[1])
+	juice.dust(at, 4, 0.5)
+	sfx("escombros", at, -12.0)
+	if by:
+		by.say("+%d %s" % [int(y[1]), y[0]], 0.9)
+	counters["recolectar"] = counters.get("recolectar", 0) + 1
+
+
+## Metido en una figurita: G recoge lo más cercano a mano.
+func hand_harvest() -> void:
+	var e := island.nearest_plant(possessed.pos, 1.9, HARVEST.keys())
+	if e.is_empty():
+		possessed.say("Nada para recoger aquí.", 1.0)
+		return
+	harvest(e[0], e[1], possessed)
+
+
+## Metido en una figurita: B enciende una bengala y los dinos cercanos huyen.
+func flare() -> void:
+	if int(tools_owned.get("bengala", 0)) <= 0:
+		possessed.say("No tengo bengalas.", 1.0)
+		return
+	tools_owned["bengala"] = int(tools_owned["bengala"]) - 1
+	var at := possessed.pos
+	juice.pixels(at + Vector3(0, 1.5, 0), [Color(1, 0.4, 0.1), Color(1, 0.85, 0.3), Color(1, 0.2, 0.1)], 40, ground(at))
+	var n := 0
+	for h in herds:
+		var ms: Array = h["members"]
+		if ms.is_empty():
+			continue
+		var c: Vector3 = (ms[0] as WildDino).pos
+		if c.distance_to(at) < 18.0:
+			_set_do(h, "huir", c + (c - at).normalized() * 24.0, 7.0)
+			n += 1
+	event("¡Bengala! %d manadas se alejan." % n)
+
+
+func craft(id: String) -> bool:
+	var r: Array = RECIPES[id]
+	if not can_pay(r[1]):
+		event("Faltan materiales para %s: %s." % [String(r[0]).to_lower(), cost_text(r[1])])
+		return false
+	add_cost(r[1], -1.0)
+	tools_owned[id] = int(tools_owned.get(id, 0)) + 1
+	event("Fabricaste: %s." % String(r[0]).to_lower())
+	sfx("metal", island.camp, -8.0)
+	return true
+
+
+func _open_craft() -> void:
+	if _craft_win:
+		_craft_win.queue_free()
+		_craft_win = null
+		return
+	_craft_win = PanelContainer.new()
+	_craft_win.add_theme_stylebox_override("panel", Demo.panel_style())
+	_craft_win.theme = Demo.ui_theme()
+	_craft_win.anchor_left = 1.0
+	_craft_win.anchor_right = 1.0
+	_craft_win.anchor_top = 0.5
+	_craft_win.anchor_bottom = 0.5
+	_craft_win.offset_left = -560
+	_craft_win.offset_right = -250
+	_craft_win.offset_top = -120
+	var vb := VBoxContainer.new()
+	_craft_win.add_child(vb)
+	var t := Label.new()
+	t.text = "MESA DE TRABAJO (campamento)"
+	t.add_theme_color_override("font_color", UI_COLOR)
+	t.add_theme_font_size_override("font_size", 13)
+	vb.add_child(t)
+	for id in RECIPES:
+		var r: Array = RECIPES[id]
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var upd := func() -> void:
+			b.text = "%s (tienes %d) · %s\n   %s" % [r[0], int(tools_owned.get(id, 0)), cost_text(r[1]), r[2]]
+		upd.call()
+		b.pressed.connect(func() -> void:
+			craft(id)
+			upd.call())
+		vb.add_child(b)
+	_ui_layer.add_child(_craft_win)
 
 
 ## Un dino contra una puerta: no pasa. Salvo un raptor que aprendió a vigilar la cerca: a veces la abre.
@@ -2341,7 +2636,7 @@ func save_game(path := "") -> bool:
 	var data := {"v": SAVE_VERSION, "seed": Demo.reserve_seed, "hour": hour, "day": day_n, "coins": Demo.coins,
 		"done": done_encargos, "births": births, "encargos": encargos.duplicate(true), "herds": hs, "items": its,
 		"jeep": [jeep.position, jeep.heading] if jeep else [], "dex": Demo.dex.duplicate(true),
-		"photos": save_photos(path), "size": IslandGen.N, "creative": Demo.reserve_creative, "edits": island.edits.duplicate(), "pieces": _pieces_data(), "crew": crew, "pending": _pending_crew, "weather": weather, "weather_t": weather_t,
+		"photos": save_photos(path), "size": IslandGen.N, "creative": Demo.reserve_creative, "edits": island.edits.duplicate(), "pieces": _pieces_data(), "mats": mats.duplicate(), "tools": tools_owned.duplicate(), "harvested": island.harvested.duplicate(), "marks": _marks.map(func(m: Array) -> Array: return [m[0], m[1]]), "hungry": _hungry, "crew": crew, "pending": _pending_crew, "weather": weather, "weather_t": weather_t,
 		"season": season, "diary": diary.duplicate(true), "today": _today.duplicate(true), "stats": _stats.duplicate(), "fecha": Time.get_datetime_string_from_system(false, true)}
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
@@ -2401,6 +2696,15 @@ func _restore(data: Dictionary) -> void:
 	for it: Dictionary in data.get("items", []):
 		_spawn_item(String(it["kind"]), it["pos"], (it.get("plants", []) as Array).duplicate(true))
 		items[-1]["wear"] = float(it.get("wear", 1.0))
+	for m in data.get("mats", {}):
+		mats[m] = int(data["mats"][m])
+	tools_owned = (data.get("tools", {}) as Dictionary).duplicate()
+	_hungry = bool(data.get("hungry", false))
+	for hv: Array in data.get("harvested", []):
+		island.remove_plant(String(hv[0]), int(hv[1]))
+	for mk: Array in data.get("marks", []):
+		if island.plant_alive(String(mk[0]), int(mk[1])):
+			_mark(String(mk[0]), int(mk[1]))
 	for pd: Dictionary in data.get("pieces", []):
 		_add_piece(String(pd["k"]), pd["c"], int(pd["r"]), int(pd["col"]), bool(pd.get("plan", false)))
 	if _generator() == null:

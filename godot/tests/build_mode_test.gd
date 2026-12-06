@@ -25,6 +25,7 @@ func _initialize() -> void:
 	Demo.coins = 0
 	Demo.reserve_seed = 5150
 	Demo.reserve_size = 288
+	Demo.reserve_creative = false
 	var t0 := Time.get_ticks_msec()
 	m = load("res://scenes/reserva.tscn").instantiate()
 	root.add_child(m)
@@ -44,6 +45,7 @@ func _process(delta: float) -> bool:
 			if t > 2.0:
 				_check(IslandGen.N == 288, "isla grande de 288 m (carga en %d ms)" % gen_ms)
 				_check(m.wild.size() > 40, "más dinos en la isla grande (%d)" % m.wild.size())
+				Demo.reserve_creative = true  # costos en fondos (la supervivencia tiene su propia prueba)
 				Demo.coins = 500
 				var c: Vector3 = m.clamp_to_map(m.island.camp + Vector3(-14, 0, 14))
 				m.tool = "pieza:pared"
@@ -114,6 +116,7 @@ func _process(delta: float) -> bool:
 				var left: int = m.pieces.filter(func(x: Dictionary) -> bool: return x["plan"]).size()
 				_check(left < plans0, "el equipo levanta el plano (quedan %d de %d)" % [left, plans0])
 				n_pieces = m.pieces.size()
+				Demo.reserve_creative = false
 				_check(m.save_game(), "guarda con piezas y planos")
 				m.queue_free()
 				phase = 1

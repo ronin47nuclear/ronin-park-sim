@@ -217,24 +217,7 @@ func _build_menu() -> void:
 	_main.add_child(gap)
 	var play := Demo.big_button("Campaña (demo · 4 capítulos)", _play)
 	_main.add_child(play)
-	var saved := Reserve.read_save(Demo.reserve_save_path)
-	if not saved.is_empty():
-		_main.add_child(Demo.big_button("Continuar reserva (Isla %d · día %d)" % [int(saved["seed"]), int(saved["day"])], _continue))
-	_main.add_child(Demo.big_button("Reserva libre (isla nueva)" if saved.is_empty() else "Reserva: isla nueva", _reserve))
-	var size_b := Demo.big_button(_size_text(), func() -> void: pass)
-	size_b.pressed.connect(func() -> void:
-		var sizes := [160, 224, 288]
-		Demo.reserve_size = sizes[(sizes.find(Demo.reserve_size) + 1) % sizes.size()]
-		size_b.text = _size_text())
-	_main.add_child(size_b)
-	var cre_b := Demo.big_button("", func() -> void: pass)
-	cre_b.text = "Modo de isla nueva: " + ("creativo (plana, fondos sin límite)" if Demo.reserve_creative else "normal")
-	cre_b.pressed.connect(func() -> void:
-		Demo.reserve_creative = not Demo.reserve_creative
-		cre_b.text = "Modo de isla nueva: " + ("creativo (plana, fondos sin límite)" if Demo.reserve_creative else "normal"))
-	_main.add_child(cre_b)
-	_main.add_child(Demo.big_button("Modo libre", _free))
-	_main.add_child(Demo.big_button("Laboratorio de híbridos", func() -> void: _go(Demo.LAB)))
+	_main.add_child(Demo.big_button("Isla (sola o con amigos)", _island_panel))
 	_main.add_child(Demo.big_button("Ajustes", _settings))
 	_main.add_child(Demo.big_button("Créditos", _credits))
 	if OS.get_name() != "Web":
@@ -250,20 +233,56 @@ func _build_menu() -> void:
 	_layer.add_child(ver)
 
 
+## Isla: continuar la guardada o crear una nueva eligiendo tamaño, reglas y semilla.
+func _island_panel() -> void:
+	_close()
+	_modal = Demo.modal(_layer, 560)
+	_modal.add_child(Demo.title_label("Isla"))
+	var saved := Reserve.read_save(Demo.reserve_save_path)
+	if not saved.is_empty():
+		var rules: String = "creativa" if bool(saved.get("creative", false)) else "supervivencia"
+		_modal.add_child(Demo.big_button("Continuar (Isla %d · día %d · %s)" % [int(saved["seed"]), int(saved["day"]), rules], _continue, 520))
+	var size_b := Demo.big_button(_size_text(), func() -> void: pass, 520)
+	size_b.pressed.connect(func() -> void:
+		var sizes := [160, 224, 288]
+		Demo.reserve_size = sizes[(sizes.find(Demo.reserve_size) + 1) % sizes.size()]
+		size_b.text = _size_text())
+	_modal.add_child(size_b)
+	var rules_b := Demo.big_button(_rules_text(), func() -> void: pass, 520)
+	rules_b.pressed.connect(func() -> void:
+		Demo.reserve_creative = not Demo.reserve_creative
+		rules_b.text = _rules_text())
+	_modal.add_child(rules_b)
+	var seed_e := LineEdit.new()
+	seed_e.placeholder_text = "Semilla (vacío = al azar)"
+	seed_e.custom_minimum_size = Vector2(520, 44)
+	_modal.add_child(seed_e)
+	_modal.add_child(Demo.big_button("Crear isla nueva", func() -> void: _reserve(seed_e.text), 520))
+	var mp := Demo.big_button("Jugar con amigos (próximamente)", func() -> void: pass, 520)
+	mp.disabled = true
+	_modal.add_child(mp)
+	_modal.add_child(Demo.big_button("Laboratorio de híbridos", func() -> void: _go(Demo.LAB), 520))
+	_modal.add_child(Demo.big_button("Volver", _close, 520))
+
+
+func _rules_text() -> String:
+	return "Reglas: " + ("Creativo (plana, todo libre)" if Demo.reserve_creative else "Supervivencia (recolectar, craftear, comer)")
+
+
 func _play() -> void:
 	Demo.new_game()
 	_go(Demo.PARK)
 
 
 ## Isla nueva. La Dinopedia y el álbum se conservan (son tu colección); la isla guardada se reemplaza.
-func _reserve() -> void:
+func _reserve(seed_text := "") -> void:
 	var saved := Reserve.read_save(Demo.reserve_save_path)
 	if not saved.is_empty():
 		Reserve.load_album(saved)
 	Demo.mode = "reserva"
 	Demo.coins = 0
 	Demo.reserve_continue = false
-	Demo.reserve_seed = randi_range(1, 99999)
+	Demo.reserve_seed = int(seed_text) if seed_text.strip_edges().is_valid_int() else randi_range(1, 99999)
 	_go(Demo.RESERVE)
 
 

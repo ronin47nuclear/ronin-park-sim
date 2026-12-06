@@ -24,6 +24,7 @@ var _rng := RandomNumberGenerator.new()
 var flat := false                   # isla plana para construir (modo creativo)
 var edits := {}                     # columna -> [escalón, bioma] cambiados con el editor
 var _plant_mmi := {}                # tipo -> MultiMeshInstance3D (para mover plantas al editar)
+var harvested: Array = []           # [tipo, índice] de plantas recolectadas (se guardan)
 var _chunks := {}                   # Vector2i(cx, cz) -> MeshInstance3D
 
 
@@ -408,6 +409,10 @@ func settle_plants(x0: int, z0: int, x1: int, z1: int) -> void:
 				mmi.multimesh.set_instance_transform(k, tr)
 	if not moved:
 		return
+	_recrown(x0, z0, x1, z1)
+
+
+func _recrown(x0: int, z0: int, x1: int, z1: int) -> void:
 	# copas: borrar las de la zona y volver a ponerlas con los árboles cercanos
 	for z in range(maxi(0, z0 - 2), mini(N, z1 + 3)):
 		for x in range(maxi(0, x0 - 2), mini(N, x1 + 3)):
@@ -418,6 +423,58 @@ func settle_plants(x0: int, z0: int, x1: int, z1: int) -> void:
 			var s := tr.basis.get_scale().x
 			if s >= 0.01 and o.x >= x0 - 5 and o.x < x1 + 6 and o.z >= z0 - 5 and o.z < z1 + 6:
 				_add_crown(t, o, s)
+
+
+## Plantas vivas del mapa (no las de objetos puestos después) a menos de r de p: [[tipo, índice], ...]
+func plants_in(p: Vector3, r: float, types: Array) -> Array:
+	var out := []
+	for t in types:
+		var arr: Array = plants.get(t, [])
+		var lim: int = (_plant_mmi[t] as MultiMeshInstance3D).multimesh.instance_count if _plant_mmi.has(t) else arr.size()
+		for k in mini(lim, arr.size()):
+			var tr: Transform3D = arr[k]
+			if tr.basis.get_scale().x >= 0.01 and Vector2(tr.origin.x - p.x, tr.origin.z - p.z).length() <= r:
+				out.append([t, k])
+	return out
+
+
+func nearest_plant(p: Vector3, r: float, types: Array) -> Array:
+	var best := []
+	var bd := INF
+	for e in plants_in(p, r, types):
+		var d := Vector2(plant_pos(e[0], e[1]).x - p.x, plant_pos(e[0], e[1]).z - p.z).length()
+		if d < bd:
+			bd = d
+			best = e
+	return best
+
+
+func plant_pos(t: String, k: int) -> Vector3:
+	return (plants[t][k] as Transform3D).origin
+
+
+func plant_alive(t: String, k: int) -> bool:
+	var arr: Array = plants.get(t, [])
+	return k < arr.size() and (arr[k] as Transform3D).basis.get_scale().x >= 0.01
+
+
+## Saca una planta (talada, picada o recogida): se esconde, deja de ser tronco y se recalculan las copas.
+func remove_plant(t: String, k: int) -> void:
+	if not plant_alive(t, k):
+		return
+	var arr: Array = plants[t]
+	var tr: Transform3D = arr[k]
+	var o := tr.origin
+	tr.basis = Basis().scaled(Vector3.ONE * 0.001)
+	arr[k] = tr
+	harvested.append([t, k])
+	if t == "conifera" or t == "frondoso":
+		trunks.erase(idx(o))
+	var mmi: MultiMeshInstance3D = _plant_mmi.get(t)
+	if mmi and k < mmi.multimesh.instance_count:
+		mmi.multimesh.set_instance_transform(k, tr)
+	if CROWNS.has(t):
+		_recrown(int(o.x) - 2, int(o.z) - 2, int(o.x) + 2, int(o.z) + 2)
 
 
 func rebuild_area(x: int, z: int, r: int) -> void:
