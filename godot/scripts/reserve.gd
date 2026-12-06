@@ -2201,6 +2201,17 @@ func _terrain_at(at: Vector3) -> void:
 	var mode: String = parts[1]
 	var arg := int(parts[2]) if parts.size() > 2 else 0
 	island.brush(at, _brush, mode, arg)
+	var reach := _brush + 1.5
+	for it in items:
+		var ip: Vector3 = it["pos"]
+		if Vector2(ip.x - at.x, ip.z - at.z).length() <= reach:
+			ip.y = ground(ip)
+			it["pos"] = ip
+			(it["node"] as Node3D).position.y = ip.y
+	for pc in pieces:
+		var pn: Node3D = pc["node"]
+		if Vector2(pn.position.x - at.x, pn.position.z - at.z).length() <= reach:
+			pn.position.y = ground(pn.position)
 	counters["terreno"] = counters.get("terreno", 0) + 1
 
 

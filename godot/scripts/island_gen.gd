@@ -23,6 +23,7 @@ var trunks := {}                     # columnas con tronco de árbol (no se atra
 var _rng := RandomNumberGenerator.new()
 var flat := false                   # isla plana para construir (modo creativo)
 var edits := {}                     # columna -> [escalón, bioma] cambiados con el editor
+var _plant_mmi := {}                # tipo -> MultiMeshInstance3D (para mover plantas al editar)
 var _chunks := {}                   # Vector2i(cx, cz) -> MeshInstance3D
 
 
@@ -225,7 +226,25 @@ func add_plant(t: String, at: Vector3) -> void:
 	plants[t].append(tr)
 	if t == "conifera" or t == "frondoso":
 		trunks[idx(at)] = true
-	var crown: Variant = {"frondoso": [1.8, 3.2, 5.8], "conifera": [1.3, 1.8, 8.6], "cicada": [1.1, 1.6, 2.1]}.get(t)
+	_add_crown(t, at, s)
+	var f: float = FOOD.get(t, 0.0)
+	if f <= 0.0:
+		return
+	var cx := int(at.x)
+	var cz := int(at.z)
+	for dz in range(-3, 4):
+		for dx in range(-3, 4):
+			var x := cx + dx
+			var z := cz + dz
+			if x >= 0 and z >= 0 and x < N and z < N:
+				food[z * N + x] = minf(1.0, food[z * N + x] + f * 0.12)
+
+
+const CROWNS := {"frondoso": [1.8, 3.2, 5.8], "conifera": [1.3, 1.8, 8.6], "cicada": [1.1, 1.6, 2.1]}
+
+
+func _add_crown(t: String, at: Vector3, s: float) -> void:
+	var crown: Variant = CROWNS.get(t)
 	if crown != null:
 		var rr: float = crown[0] * s
 		for dz in range(-2, 3):
@@ -238,17 +257,6 @@ func add_plant(t: String, at: Vector3) -> void:
 						if canopy.has(k):
 							span = Vector2(minf(span.x, canopy[k].x), maxf(span.y, canopy[k].y))
 						canopy[k] = span
-	var f: float = FOOD.get(t, 0.0)
-	if f <= 0.0:
-		return
-	var cx := int(at.x)
-	var cz := int(at.z)
-	for dz in range(-3, 4):
-		for dx in range(-3, 4):
-			var x := cx + dx
-			var z := cz + dz
-			if x >= 0 and z >= 0 and x < N and z < N:
-				food[z * N + x] = minf(1.0, food[z * N + x] + f * 0.12)
 
 
 ## Comida promedio alrededor de un punto.
@@ -327,6 +335,7 @@ func build_nodes(parent: Node3D) -> void:
 		mmi.multimesh = mm
 		mmi.material_override = mat
 		mmi.set_meta("plant", t)
+		_plant_mmi[t] = mmi
 		parent.add_child(mmi)
 
 
@@ -366,6 +375,49 @@ func brush(p: Vector3, r: float, mode: String, arg := 0) -> void:
 			biome[i] = b
 			edits[i] = [lv, b]
 	rebuild_area(cx, cz, ri + 1)
+	settle_plants(cx - ri - 1, cz - ri - 1, cx + ri + 1, cz + ri + 1)
+
+
+## Las plantas del rectángulo siguen al terreno: suben o bajan a su escalón; las que quedan bajo el
+## agua desaparecen (y su tronco deja de estorbar). Las copas de la zona se recalculan.
+func settle_plants(x0: int, z0: int, x1: int, z1: int) -> void:
+	var moved := false
+	for t: String in plants:
+		var arr: Array = plants[t]
+		var mmi: MultiMeshInstance3D = _plant_mmi.get(t)
+		for k in arr.size():
+			var tr: Transform3D = arr[k]
+			var o := tr.origin
+			if o.x < x0 or o.x >= x1 + 1 or o.z < z0 or o.z >= z1 + 1:
+				continue
+			var i := idx(o)
+			var gone := tr.basis.get_scale().x < 0.01
+			if gone:
+				continue
+			var y := level[i] * HS
+			if level[i] < WL:
+				tr.basis = Basis().scaled(Vector3.ONE * 0.001)
+				trunks.erase(i)
+			elif absf(y - o.y) > 0.001:
+				tr.origin.y = y
+			else:
+				continue
+			arr[k] = tr
+			moved = true
+			if mmi and k < mmi.multimesh.instance_count:
+				mmi.multimesh.set_instance_transform(k, tr)
+	if not moved:
+		return
+	# copas: borrar las de la zona y volver a ponerlas con los árboles cercanos
+	for z in range(maxi(0, z0 - 2), mini(N, z1 + 3)):
+		for x in range(maxi(0, x0 - 2), mini(N, x1 + 3)):
+			canopy.erase(z * N + x)
+	for t: String in CROWNS:
+		for tr: Transform3D in plants.get(t, []):
+			var o := tr.origin
+			var s := tr.basis.get_scale().x
+			if s >= 0.01 and o.x >= x0 - 5 and o.x < x1 + 6 and o.z >= z0 - 5 and o.z < z1 + 6:
+				_add_crown(t, o, s)
 
 
 func rebuild_area(x: int, z: int, r: int) -> void:
@@ -385,6 +437,7 @@ func apply_edits(e: Dictionary) -> void:
 		level[int(i)] = int(e[i][0])
 		biome[int(i)] = int(e[i][1])
 	edits = e.duplicate(true)
+	settle_plants(0, 0, N - 1, N - 1)
 	_water_distance()
 
 

@@ -84,6 +84,26 @@ func _process(delta: float) -> bool:
 				m.tool = "terreno:subir"
 				m._terrain_at(tp)
 				_check(m.island.level_at(tp) == lv0 + 1 and not m.island.edits.is_empty(), "el pincel sube el terreno")
+				var tree_ok := true
+				var tree_n := 0
+				for tt: String in m.island.plants:
+					for tr: Transform3D in m.island.plants[tt]:
+						if tr.basis.get_scale().x > 0.01 and m.island.level_at(tr.origin) >= IslandGen.WL:
+							tree_n += 1
+							if absf(tr.origin.y - m.island.level_at(tr.origin) * IslandGen.HS) > 0.01:
+								tree_ok = false
+				var tp2: Vector3 = m.clamp_to_map(m.island.camp + Vector3(30, 0, 25))
+				m._brush = 6.0
+				m._terrain_at(tp2)
+				m.tool = "terreno:agua"
+				m._terrain_at(tp2 + Vector3(-12, 0, 0))
+				for tt: String in m.island.plants:
+					for tr: Transform3D in m.island.plants[tt]:
+						var under: bool = m.island.level_at(tr.origin) < IslandGen.WL
+						if tr.basis.get_scale().x > 0.01 and (under or absf(tr.origin.y - m.island.level_at(tr.origin) * IslandGen.HS) > 0.01):
+							tree_ok = false
+				_check(tree_ok, "los árboles siguen al terreno y bajo el agua desaparecen (%d plantas)" % tree_n)
+				m.tool = "terreno:subir"
 				lv_t = m.island.level_at(tp)
 				t_p = tp
 				m.tool = ""
