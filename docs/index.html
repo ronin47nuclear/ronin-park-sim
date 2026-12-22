@@ -42,6 +42,7 @@ header::after{content:"";position:absolute;inset:0;background:linear-gradient(18
 ul.warn{margin:0;padding-left:1.2em}ul.warn li{margin:.35em 0}
 .play{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:clamp(24px,4vw,48px);align-items:center}
 .play figure{margin:0}.play img{width:100%;height:auto;border-radius:14px;display:block}.play figcaption,.play .note{font-size:15px;color:var(--soft)}.play figcaption{margin-top:6px}
+.btn.plain{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 2px var(--soft)}
 a.btn{display:inline-flex;align-items:center;text-decoration:none}
 footer{font-size:15px;color:var(--soft)}
 #intro{position:fixed;inset:0;z-index:9;display:grid;place-items:center;background:#0d150af2;color:#fff;padding:16px;text-align:center}
@@ -67,26 +68,26 @@ footer{font-size:15px;color:var(--soft)}
 
 <header>
   <div class="hero">
-    <span class="tape">EN DESARROLLO · demo v0.1</span>
+    <span class="tape">EN DESARROLLO · demo v0.2</span>
     <h1>Ronin Park Sim</h1>
     <p>Mira tu isla desde arriba como una maqueta, baja con la rueda hasta los ojos de una figurita y sal en jeep a fotografiar manadas salvajes. Pero cuidado: los raptores aprenden.</p>
-    <div class="row"><a class="btn" href="https://github.com/ronin47nuclear/ronin-park-sim/releases/download/v0.1-demo/RoninParkSim_Demo.exe">Descargar demo (Windows, 112 MB)</a><a class="btn ghost" href="#playtest">Playtest en línea</a><a class="btn ghost" href="#galeria">Ver pantallazos</a><a class="btn ghost" href="#avisos">Avisos</a></div>
+    <div class="row"><a class="btn" href="https://github.com/ronin47nuclear/ronin-park-sim/releases/download/v0.2-playtest/RoninParkSim_Demo.exe">Descargar demo (Windows, 108 MB)</a><a class="btn ghost" href="#playtest">Playtest en línea</a><a class="btn ghost" href="#galeria">Ver pantallazos</a><a class="btn ghost" href="#avisos">Avisos</a></div>
   </div>
 </header>
 
 <section class="band" id="playtest"><div class="wrap play">
   <div>
-    <span class="tape">PLAYTEST · ABRE PRONTO</span>
+    <span class="tape">PLAYTEST ABIERTO</span>
     <h2 style="margin-top:.5em">Una isla, cuatro personas, una clave</h2>
-    <p>Estamos preparando la primera prueba en línea. Una persona crea la sala, recibe una clave de 5 letras y se la pasa a sus amigos para recorrer juntos la misma isla, con los mismos dinos.</p>
+    <p>La primera prueba en línea ya está abierta. Una persona crea la sala, recibe una clave de 5 letras y se la pasa a sus amigos para recorrer juntos la misma isla, con los mismos dinos.</p>
     <ul class="warn">
-      <li><strong>Qué vas a probar:</strong> caminar, recolectar, sacar fotos y chatear en grupos de 2 a 4.</li>
-      <li><strong>Qué falta:</strong> por ahora solo quien crea la sala construye y maneja el jeep.</li>
-      <li><strong>Qué necesitas:</strong> un PC con Windows e internet. El chat no tiene filtro: juega con gente que conozcas.</li>
-      <li><strong>Cuándo:</strong> la fecha y la descarga se anunciarán aquí. La demo v0.1 todavía no incluye las salas.</li>
+      <li><strong>Cómo se juega:</strong> todos descargan la demo v0.2. En el menú: Isla → Jugar con amigos. Uno crea la sala y los demás entran con la clave.</li>
+      <li><strong>Qué puedes hacer:</strong> caminar, recolectar (G), sacar fotos (C) y chatear (Enter) en grupos de 2 a 4.</li>
+      <li><strong>Qué falta:</strong> por ahora solo quien crea la sala construye, maneja el jeep y guarda la isla.</li>
+      <li><strong>Ojo:</strong> el chat no tiene filtro, así que juega con gente que conozcas. El programa no está firmado y Windows puede mostrar un aviso al abrirlo.</li>
     </ul>
-    <div class="row" style="margin-top:18px"><a class="btn" href="https://github.com/ronin47nuclear/ronin-park-sim/issues/new?title=Quiero%20probar%20el%20playtest%20en%20l%C3%ADnea&amp;body=%C2%BFCon%20cu%C3%A1ntas%20personas%20jugar%C3%ADas%20%282%20a%204%29%3F%0A%0A%C2%BFQu%C3%A9%20d%C3%ADas%20y%20horas%20te%20acomodan%3F%20%28indica%20tu%20pa%C3%ADs%29%0A%0A%C2%BFQu%C3%A9%20PC%20tienes%3F%20%28Windows%2C%20y%20tarjeta%20de%20video%20si%20la%20sabes%29%0A%0A%28Este%20mensaje%20es%20p%C3%BAblico%3A%20no%20pongas%20tu%20correo%2C%20tel%C3%A9fono%20ni%20otros%20datos%20personales.%29%0A">Quiero probarlo</a></div>
-    <p class="note">Se abre un mensaje público en GitHub y necesitas una cuenta. No escribas datos personales; si eres menor de edad, pídele a un adulto que lo haga.</p>
+    <div class="row" style="margin-top:18px"><a class="btn" href="https://github.com/ronin47nuclear/ronin-park-sim/releases/download/v0.2-playtest/RoninParkSim_Demo.exe">Descargar v0.2 (Windows, 108 MB)</a><a class="btn plain" href="https://github.com/ronin47nuclear/ronin-park-sim/issues/new?title=Playtest%20v0.2%3A%20&amp;body=%C2%BFQu%C3%A9%20pas%C3%B3%20o%20qu%C3%A9%20se%20sinti%C3%B3%20raro%3F%0A%0A%C2%BFCu%C3%A1ntas%20personas%20eran%2C%20y%20eras%20quien%20cre%C3%B3%20la%20sala%20o%20un%20invitado%3F%0A%0A%C2%BFQu%C3%A9%20te%20gustar%C3%ADa%20poder%20hacer%20en%20grupo%3F%0A%0A%28Este%20mensaje%20es%20p%C3%BAblico%3A%20no%20pongas%20tu%20correo%2C%20tel%C3%A9fono%20ni%20otros%20datos%20personales.%29%0A">Contar cómo te fue</a></div>
+    <p class="note">Tus comentarios se publican en GitHub y necesitas una cuenta. No escribas datos personales; si eres menor de edad, pídele a un adulto que lo haga.</p>
   </div>
   <figure><img src="img/playtest_sala.png" width="1280" height="720" alt="Dos guardaparques en la misma isla junto a un estegosaurio, con la clave de la sala arriba y el chat abajo"><figcaption>Captura de la versión de prueba: dos personas en la misma sala</figcaption></figure>
 </div></section>
@@ -114,7 +115,7 @@ footer{font-size:15px;color:var(--soft)}
     <div class="card"><h3>Historia</h3><p>Una campaña con capítulos y personajes. Hoy hay 4 capítulos de demo.</p></div>
     <div class="card"><h3>Reserva libre</h3><p>Un sandbox sin final en una isla por semilla. La partida se guarda sola y la retomas otro día.</p></div>
     <div class="card"><h3>Laboratorio de híbridos</h3><p>Mezcla los rasgos de dos especies y mira el resultado en voxel.</p></div>
-    <div class="card"><h3>En línea (playtest pronto)</h3><p>Hasta 4 jugadores en la isla del anfitrión, con salas por código, emotes y un chat que el anfitrión enciende o apaga. Habrá también un modo clase para profesores.</p></div>
+    <div class="card"><h3>En línea (playtest abierto)</h3><p>Hasta 4 jugadores en la isla del anfitrión, con salas por clave y chat. Más adelante: emotes, un chat que el anfitrión pueda apagar y un modo clase para profesores.</p></div>
   </div>
 </div></section>
 
@@ -130,7 +131,7 @@ footer{font-size:15px;color:var(--soft)}
   </ul>
 </div></section>
 
-<footer class="band"><div class="wrap">Ronin Park Sim · demo en desarrollo · hecho con Godot 4.7</div></footer>
+<footer class="band"><div class="wrap">Ronin Park Sim · demo en desarrollo · hecho con Godot 4.8</div></footer>
 
 <button class="btn" id="music" aria-pressed="false">♪ Música: no</button>
 
