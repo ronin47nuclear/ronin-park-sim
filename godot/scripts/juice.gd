@@ -11,6 +11,7 @@ const MAX_PARTS := 160          # tope de partículas vivas (las más viejas se 
 const DUST_COLOR := Color(0.78, 0.72, 0.6)
 const WOOD := Color(0.6, 0.42, 0.24)
 
+var fixed_time := false         # sala compartida: el tiempo no se frena para nadie
 var time_base := 1.0            # escala de tiempo sin hit-stop
 var enabled := true
 var camera_pos := Vector3.ZERO  # para que el temblor dependa de la distancia al golpe
@@ -119,6 +120,8 @@ func _process(delta: float) -> void:
 		Engine.time_scale = time_base * 0.05
 	else:
 		Engine.time_scale = time_base
+	if fixed_time:
+		Engine.time_scale = 1.0
 	var i := 0
 	while i < _parts.size():
 		var p: Dictionary = _parts[i]

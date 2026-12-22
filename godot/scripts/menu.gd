@@ -20,6 +20,18 @@ func _ready() -> void:
 	_build_menu()
 	add_child(MenuMusic.new())
 	_dev_badge()
+	if Demo.coop_aviso != "":
+		_friends_panel()
+		var note := Demo.title_label(Demo.coop_aviso, 18)
+		_modal.add_child(note)
+		_modal.move_child(note, 1)
+		Demo.coop_aviso = ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--autotest-sala="):
+			if Demo.coop_aviso == "" and not get_tree().root.has_meta("autotest"):
+				get_tree().root.set_meta("autotest", true)
+				_autotest_room.call_deferred(arg.trim_prefix("--autotest-sala="))
+			return
 	if "--autotest" in OS.get_cmdline_user_args():
 		_autotest()
 	elif not Demo.intro_seen and DisplayServer.get_name() != "headless":
@@ -92,6 +104,25 @@ Pulsa cualquier tecla o haz clic para empezar"
 			root.queue_free())
 	root.focus_mode = Control.FOCUS_ALL
 	root.grab_focus()
+
+
+## Prueba del .exe por internet: "--autotest-sala=nueva" crea una sala y "--autotest-sala=CLAVE" entra.
+func _autotest_room(clave: String) -> void:
+	Demo.reserve_save_path = "user://autotest_sala.sav"
+	var tree := get_tree()
+	var made := clave == "nueva"
+	var status := Label.new()
+	add_child(status)
+	_connect_room("Anfitrion" if made else "Invitado", status, "" if made else clave, false)
+	Demo.coop.fallo.connect(func(t: String) -> void: print("autotest-sala: ", t))
+	Demo.coop.conectado.connect(func() -> void: print("autotest-sala: clave=", Demo.coop.codigo), CONNECT_ONE_SHOT)
+	tree.create_timer(20.0 if made else 12.0).timeout.connect(func() -> void:
+		var m := tree.current_scene as Reserve
+		if m and m.net and m.net.yo:
+			print("autotest-sala: isla=%d dinos=%d personas=%s huella=%d yo=%s" % [Demo.reserve_seed, m.wild.size(), Demo.coop.jugadores.map(func(j: Dictionary) -> String: return String(j["nombre"])), m.net.huella(), m.net.yo.nombre])
+		else:
+			print("autotest-sala: FALLA, no entró: ", Demo.coop_aviso)
+		tree.create_timer(12.0 if made else 1.0).timeout.connect(tree.quit))
 
 
 ## Chequeo del ejecutable exportado:  RoninParkSim_Demo.exe -- --autotest
@@ -224,7 +255,7 @@ func _build_menu() -> void:
 		_main.add_child(Demo.big_button("Salir", func() -> void: get_tree().quit()))
 	play.grab_focus()
 	var ver := Label.new()
-	ver.text = "Demo v0.1 · Godot 4.7"
+	ver.text = "Demo v0.2 · Godot 4.8"
 	ver.anchor_top = 1.0
 	ver.anchor_bottom = 1.0
 	ver.offset_left = 16
@@ -258,11 +289,89 @@ func _island_panel() -> void:
 	seed_e.custom_minimum_size = Vector2(520, 44)
 	_modal.add_child(seed_e)
 	_modal.add_child(Demo.big_button("Crear isla nueva", func() -> void: _reserve(seed_e.text), 520))
-	var mp := Demo.big_button("Jugar con amigos (próximamente)", func() -> void: pass, 520)
-	mp.disabled = true
-	_modal.add_child(mp)
+	_modal.add_child(Demo.big_button("Jugar con amigos (en prueba)", _friends_panel, 520))
 	_modal.add_child(Demo.big_button("Laboratorio de híbridos", func() -> void: _go(Demo.LAB), 520))
 	_modal.add_child(Demo.big_button("Volver", _close, 520))
+
+
+## Sala con clave: crear una (con tu isla o con una nueva) o entrar a la de alguien.
+func _friends_panel() -> void:
+	_close()
+	_modal = Demo.modal(_layer, 560)
+	_modal.add_child(Demo.title_label("Jugar con amigos"))
+	var name_e := _line("Tu nombre", Coop.recordado(), 16)
+	var code_e := _line("Clave de la sala (5 letras)", "", 5)
+	var status := Label.new()
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.custom_minimum_size = Vector2(520, 0)
+	var join := func(_t := "") -> void:
+		if code_e.text.strip_edges().length() != 5:
+			status.text = "Escribe la clave de 5 letras que te pasaron."
+			return
+		_connect_room(name_e.text, status, code_e.text, false)
+	code_e.text_submitted.connect(join)
+	_modal.add_child(Demo.big_button("Entrar con la clave", join, 520))
+	_modal.add_child(HSeparator.new())
+	var saved := Reserve.read_save(Demo.reserve_save_path)
+	if not saved.is_empty():
+		_modal.add_child(Demo.big_button("Crear sala con mi Isla %d (día %d)" % [int(saved["seed"]), int(saved["day"])],
+			func() -> void: _connect_room(name_e.text, status, "", true), 520))
+	_modal.add_child(Demo.big_button("Crear sala con isla nueva" + (" (reemplaza la guardada)" if not saved.is_empty() else ""),
+		func() -> void: _connect_room(name_e.text, status, "", false), 520))
+	_modal.add_child(status)
+	_modal.add_child(Demo.big_button("Volver", _close, 520))
+	name_e.grab_focus()
+
+
+func _line(hint: String, text: String, max_len: int) -> LineEdit:
+	var e := LineEdit.new()
+	e.placeholder_text = hint
+	e.text = text
+	e.max_length = max_len
+	e.custom_minimum_size = Vector2(520, 44)
+	_modal.add_child(e)
+	return e
+
+
+## clave "" = crear la sala (mine: con la isla guardada).
+func _connect_room(who: String, status: Label, clave: String, mine: bool) -> void:
+	if Demo.coop:
+		return
+	who = who.strip_edges()
+	if who == "":
+		status.text = "Escribe tu nombre para que te reconozcan."
+		return
+	Coop.recordar(who)
+	var c := Coop.new()
+	c.nombre = who
+	Demo.coop = c
+	get_tree().root.add_child(c)
+	status.text = "Conectando…"
+	c.fallo.connect(_room_failed.bind(status))   # se desconecta solo al dejar el menú
+	if clave == "":
+		c.conectado.connect(func() -> void:
+			if mine:
+				_continue()
+			else:
+				_reserve(), CONNECT_ONE_SHOT)
+		c.crear()
+	else:
+		c.conectado.connect(func() -> void:
+			if is_instance_valid(status):
+				status.text = "Dentro de la sala. Trayendo la isla…", CONNECT_ONE_SHOT)
+		c.mundo_listo.connect(func() -> void:
+			Demo.mode = "reserva"
+			Demo.reserve_continue = false
+			_go(Demo.RESERVE))
+		c.unirse(clave)
+
+
+func _room_failed(text: String, status: Label) -> void:
+	if Demo.coop:
+		Demo.coop.salir()
+	if is_instance_valid(status):
+		status.text = text
 
 
 func _rules_text() -> String:
@@ -331,6 +440,8 @@ func _credits() -> void:
 
 
 func _close() -> void:
+	if Demo.coop:  # se cerró el panel mientras conectaba
+		Demo.coop.salir()
 	if _modal:
 		Demo.close_modal(_modal)
 		_modal = null

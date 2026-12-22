@@ -130,6 +130,15 @@ static func title_label(text: String, size := 30) -> Label:
 	return l
 
 
+static var coop: Coop = null                 # sala compartida en curso (null = juegas a solas)
+static var coop_aviso := ""                  # por qué se cortó la sala (lo muestra el menú)
+
+
+## Pausa el juego, salvo en una sala: ahí el mundo sigue para los demás.
+static func freeze(tree: SceneTree, on: bool) -> void:
+	tree.paused = on and coop == null
+
+
 static var _theme: Theme
 
 ## Tema de botones del juego: madera oscura con borde dorado (se ven sobre paneles oscuros).

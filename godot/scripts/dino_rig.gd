@@ -26,10 +26,22 @@ var _last := ""
 var _from := {}
 var _blend := 1.0
 const BLEND := 0.2
+# mirada: giro extra de cuello y cabeza hacia algo (lo fija quien use el rig; look_w = 0 la apaga)
+var look_yaw := 0.0
+var look_pitch := 0.0
+var look_w := 0.0
+## Dinos ya armados (genoma -> partes): los de la misma especie y color comparten las mallas.
+static var _cache := {}
+const CACHE_MAX := 96
 
 
 func build(genome: Dictionary) -> void:
-	var r := VoxelDinoBuilder.build_rig(genome)
+	var key := var_to_str(genome)
+	if not _cache.has(key):
+		if _cache.size() >= CACHE_MAX:
+			_cache.clear()
+		_cache[key] = VoxelDinoBuilder.build_rig(genome)
+	var r: Dictionary = _cache[key]
 	size = r["size"]
 	tris = r["tris"]
 	flyer = genome.get("plan", "") == "volador"
@@ -200,8 +212,21 @@ func pose(anim: String, t: float, gait := 0.0, u := 0.0, odd := false, dt := -1.
 		p = _mix(_from, p, smoothstep(0.0, BLEND, _blend))
 	_prev = p
 	_last = anim
-	apply(p)
+	apply(p if look_w < 0.01 else _with_look(p))
 	return p
+
+
+## La pose con el cuello y la cabeza girados hacia lo que mira (no toca la pose original).
+func _with_look(p: Dictionary) -> Dictionary:
+	var q := p.duplicate()
+	var n := maxi(1, necks.size())
+	for id in necks:
+		var a: Vector3 = q.get(id, Vector3.ZERO)
+		q[id] = Vector3(a.x + look_pitch * 0.4 / n * look_w, lerpf(a.y, look_yaw * 0.6 / n, look_w), a.z)
+	var h: Vector3 = q.get("head", Vector3.ZERO)
+	var share := 0.4 if not necks.is_empty() else 0.7
+	q["head"] = Vector3(h.x + look_pitch * 0.6 * look_w, lerpf(h.y, look_yaw * share, look_w), h.z)
+	return q
 
 
 # ------------------------------------------------------------------ piezas de pose

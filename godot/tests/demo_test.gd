@@ -13,6 +13,7 @@ extends SceneTree
 
 const DAY := 65.0  # días acortados; con la valla reforzada Tambor necesita un poco más de tiempo
 const LIMIT := 900.0
+const SEED := 47     # mismo azar en cada corrida: con días tan cortos, si Tambor se despierta no hay segundo intento
 
 var t := 0.0
 var phase := "menu"
@@ -24,6 +25,7 @@ var start_ch := 1
 
 
 func _initialize() -> void:
+	seed(SEED)
 	_check_credits()
 	change_scene_to_file(Demo.MENU)
 
@@ -39,6 +41,7 @@ func _process(delta: float) -> bool:
 			if menu_frames == 20:
 				if current_scene == null or current_scene.name != "Menu":
 					fails.append("el menú no cargó")
+				seed(SEED)
 				Demo.new_game()
 				Demo.auto_dialogue = true
 				var args := OS.get_cmdline_user_args()

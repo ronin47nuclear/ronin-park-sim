@@ -1,4 +1,4 @@
-# Ronin Park Sim (Godot 4.7.2)
+# Ronin Park Sim (Godot 4.8)
 
 La escena principal es el **menú** (`scenes/menu.tscn`). Desde ahí se entra a la **campaña del demo (4 capítulos)**, al **modo libre** (la maqueta con los dos corrales) y al **laboratorio de híbridos** (`scenes/lab.tscn`).
 
@@ -21,8 +21,14 @@ Desde el menú, «Reserva libre (isla nueva)». Cada partida genera una isla dis
 **Guardado:** la isla se guarda sola cada minuto, al volver al menú y al cerrar el juego, en `user://reserva.sav` (las fotos van como PNG en `user://reserva_fotos/`). Se guarda la semilla (la isla se vuelve a generar igual), la hora y el día, los fondos, cada manada con sus dinos (lugar, color, variante rara, crías), los objetos colocados con sus plantas, los encargos, la Dinopedia y el álbum. En el menú aparece «Continuar reserva (Isla N · día D)». «Reserva: isla nueva» reemplaza la isla guardada, pero conserva la Dinopedia y el álbum: son tu colección.
 - `scripts/reserve.gd` (`Reserve`, hereda de `Maqueta`): mundo, manadas, confort, objetos, encargos, eventos, luz del día, la interfaz y el guardado (`save_game`, `read_save`, `load_album`).
 - `scripts/island_gen.gd` (`IslandGen`): alturas, biomas, distancia al agua, vegetación (comida, troncos y copas que tapan las fotos) y mallas en trozos de 32×32 con oclusión horneada; la vegetación va en MultiMesh.
-- `scripts/wild_dino.gd` (`WildDino`): dino salvaje con `DinoRig`; se anima menos lejos de la cámara.
+- `scripts/wild_dino.gd` (`WildDino`): dino salvaje con `DinoRig`; se anima menos lejos de la cámara. No se enciman (`Reserve._separate` los aparta de a poco) y giran cuello y cabeza hacia su presa, un cazador, la figurita o el jeep cercanos (`Reserve.look_target`; a quien está escondido no lo miran).
 - `scripts/ecology.gd` (`Ecology`): biomas, colores y lo que necesita cada especie (biomas, dieta, manada, horario, velocidad, presas, precio) y los objetos de hábitat.
+
+## Jugar con amigos (en prueba)
+Menú → Isla → Jugar con amigos: quien crea la sala recibe una clave de 5 letras y los demás entran con ella (hasta 4 personas, también con la partida empezada). El juego del anfitrión simula la isla y la guarda; los invitados caminan, recolectan (G), sacan fotos y chatean (Enter). Los invitados todavía no construyen ni manejan el jeep, y sus fotos no se guardan. En una sala la pausa y la cámara lenta no frenan el mundo.
+- `scripts/coop.gd`: conexión, clave, reconexión y mensajes. `scripts/reserve_net.gd`: qué se manda y cómo se muestra; nombres y chat.
+- `../servidor/`: servidor de salas (Cloudflare Workers; solo reparte mensajes, ver `PROTOCOLO.md`). Publicado en `parque-salas.nuclear-ronin.online` (`wrangler deploy` desde esa carpeta). En local: `node ../servidor/local.mjs` y abrir el juego con `-- --servidor=http://127.0.0.1:8790`.
+- `tests/coop.sh`: tres juegos conectados al servidor local comparan su isla (`GODOT=ruta/al/Godot_console.exe bash tests/coop.sh`).
 
 ## Maqueta con figuritas (`scenes/maqueta.tscn`)
 Parque voxel de 48×48 m sobre una mesa, con dos corrales (Raspita, la raptor, y Tambor, el triceratops, cada uno con su comedero: carne y fardo de pasto), caseta de rangers (con el laboratorio secreto abajo), puesto de comida, dos camiones de colección (Kytric, CC0) y el jeep de safari para sacar fotos.

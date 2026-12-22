@@ -21,7 +21,7 @@ func is_open() -> bool:
 func open(key := "") -> void:
 	if _box or get_tree().paused:
 		return
-	get_tree().paused = true
+	Demo.freeze(get_tree(), true)
 	_key = key if Dinopedia.ENTRIES.has(key) else _first_key()
 	_box = Demo.modal(self, 1080)
 	var head := Demo.title_label("DINOPEDIA", 30)

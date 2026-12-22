@@ -17,6 +17,7 @@ const MAX_DIST := 70.0
 const SCREAMS := ["¡AAAH!", "¡UAAA!", "¡NOOO!", "¡AY, AY, AY!", "¡MAMÁÁÁ!", "¡SOCORRO!"]
 const UI_COLOR := Color(1.0, 0.82, 0.3)
 
+var _jeep_btn: Button
 var fence := {}          # Vector2i -> hp (columnas de todos los corrales)
 var pens: Array[Pen] = []
 var dinos: Array[DinoAgent] = []
@@ -1356,6 +1357,8 @@ func _build_ui() -> void:
 		["Dinopedia (Tab)", func() -> void: album.open(photo.last.get("key", ""))]]:
 		var be := Button.new()
 		be.text = extra[0]
+		if _jeep_btn == null:
+			_jeep_btn = be
 		be.focus_mode = Control.FOCUS_NONE
 		be.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		be.pressed.connect(extra[1])

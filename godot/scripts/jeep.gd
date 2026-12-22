@@ -16,6 +16,7 @@ const SEAT := Vector3(0, 0.72, -1.15)  # dónde va parada la figurita (local)
 const BOARD_DIST := 3.2
 
 var world: Node
+var net := false           # lo mueve otro juego (sala compartida)
 var heading := 0.0
 var speed := 0.0
 var throttle := 0.0
@@ -83,7 +84,8 @@ func _process(delta: float) -> void:
 	if rider == null:
 		throttle = 0.0
 		steer = 0.0
-	_drive(delta)
+	if not net:
+		_drive(delta)
 	# Ruedas que giran, carrocería que rebota un poco y se inclina al frenar o acelerar.
 	_spin += speed * delta / (2.5 * V)
 	for w in _wheels:

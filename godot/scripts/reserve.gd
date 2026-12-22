@@ -58,6 +58,8 @@ var _bolt_t := 8.0
 var _bolt_hit := false
 var _last_hour := -1
 var _was_powered := true
+var _sep_t := 0.0
+var net: ReserveNet                # sala compartida (null = a solas)
 var _diary_card: PanelContainer
 var _diary_win: PanelContainer
 const CREW_NAMES := ["Nico", "Tamara", "Joaquín", "Maite", "Rafa", "Inés", "Bruno", "Carla", "Dani", "Olga", "Tomás", "Vera"]
@@ -67,7 +69,11 @@ const PIXEL_COLORS := [Color(0.86, 0.7, 0.55), Color(0.74, 0.66, 0.44), Color(0.
 
 func _ready() -> void:
 	var save := {}
-	if Demo.reserve_continue:
+	var guest := Demo.coop != null and not Demo.coop.anfitrion
+	if guest:  # la isla del anfitrión; las manadas llegan aparte (ReserveNet)
+		save = Demo.coop.mundo["datos"]
+		Demo.reserve_seed = int(save["seed"])
+	elif Demo.reserve_continue:
 		save = read_save(Demo.reserve_save_path)
 		if not save.is_empty():
 			Demo.reserve_seed = int(save["seed"])
@@ -116,19 +122,23 @@ func _ready() -> void:
 	album = Album.new()
 	add_child(album)
 	if not save.is_empty():
-		_restore(save)
-		event("Vuelves a la Isla %d, día %d. Tus manadas te esperan." % [Demo.reserve_seed, day_n])
+		_restore(save, guest)
+		event("Llegaste a la Isla %d. G: recoger · C: cámara · Enter: chat." % Demo.reserve_seed if guest else "Vuelves a la Isla %d, día %d. Tus manadas te esperan." % [Demo.reserve_seed, day_n])
 	else:
 		_spawn_item("generador", clamp_to_map(island.camp + Vector3(5.5, 0, -6.0)))
 		_spawn_roster()
 		for k in 3:
 			_new_encargo()
 		event("Bienvenido a la Isla %d. Sube al jeep (J) y saca fotos (C). Tab: Dinopedia." % Demo.reserve_seed)
-	_loaded = true
+	_loaded = not guest
 	_was_powered = powered()
 	_last_hour = int(hour)
 	for it in items:
 		_mark_item(it)
+	if Demo.coop:
+		net = ReserveNet.new()
+		add_child(net)
+		net.setup(self, Demo.coop)
 	_update_ui()
 	_update_camera(1.0)
 	sound.start_ambient()
@@ -321,7 +331,128 @@ func _add_member(h: Dictionary, at: Vector3, baby := false, fixed := {}) -> Wild
 	return d
 
 
+func is_guest() -> bool:
+	return net != null and net.invitado
+
+
+## Invitado de una sala: el mundo lo simula el anfitrión; aquí solo cámara, luz e interfaz.
+func _guest_process(delta: float) -> void:
+	_update_debris(delta)
+	_t_live += delta
+	_control_possessed(delta)
+	_update_camera(delta)
+	_ui_layer.visible = not photo.active
+	_tools_panel.visible = false
+	hour = fmod(hour + delta * 24.0 / DAY_LEN, 24.0)
+	_apply_light()
+	if _rain:
+		_rain.emitting = weather == "tormenta"
+		if possessed:
+			_rain.global_position = possessed.pos + Vector3(0, 22, 0)
+	_ui_t -= delta
+	if _ui_t <= 0.0:
+		_ui_t = 0.2
+		_update_ui()
+
+
+## Con el chat, la pausa o el álbum abiertos, el teclado no mueve nada.
+func _control_possessed(real_dt: float) -> void:
+	if net and net.ocupado():
+		if possessed:
+			possessed.move_input = Vector3.ZERO
+			if possessed.vehicle == jeep:
+				jeep.throttle = 0.0
+				jeep.steer = 0.0
+		return
+	super._control_possessed(real_dt)
+
+
+func _pan_camera(real_dt: float) -> void:
+	if net == null or not net.ocupado():
+		super._pan_camera(real_dt)
+
+
+## A la persona de otro no se la agarra ni se la maneja.
+func _pick(m: Vector2) -> Figurita:
+	var f := super._pick(m)
+	return null if f and f.net else f
+
+
+func possess(f: Figurita) -> void:
+	if f and f.net:
+		return
+	super.possess(f)
+
+
+func unpossess() -> void:
+	if not is_guest():
+		super.unpossess()
+
+
+func event(msg: String) -> void:
+	if is_guest() and msg.begins_with("Estás dentro"):
+		return
+	super.event(msg)
+	if net:
+		net.aviso(msg)
+
+
+## Dino que mueve el anfitrión.
+func puppet_dino(sp: String, pal: String, rare: bool, baby: bool, at: Vector3) -> WildDino:
+	var g := DinoDNA.preset(sp)
+	g["paleta"] = pal
+	var d := WildDino.new()
+	add_child(d)
+	d.net = true
+	d.setup(self, sp, at, g, rare, baby)
+	d.palette = pal
+	d.net_to(at, d.heading, "pasear")
+	wild.append(d)
+	return d
+
+
+## Objetos del anfitrión: agrega los nuevos, saca los que ya no están y copia el desgaste.
+func net_items(list: Array) -> void:
+	var seen := {}
+	for a: Array in list:
+		var key := [a[0], a[1]]
+		seen[key] = true
+		var it: Dictionary = {}
+		for x in items:
+			if x["kind"] == a[0] and x["pos"] == a[1]:
+				it = x
+				break
+		if it.is_empty():
+			_spawn_item(String(a[0]), a[1], (a[2] as Array).duplicate(true))
+			it = items[-1]
+		it["wear"] = float(a[3])
+		_mark_item(it)
+	for x in items.duplicate():
+		if not seen.has([x["kind"], x["pos"]]):
+			(x["node"] as Node).queue_free()
+			items.erase(x)
+	_was_powered = powered()
+	if _wire_mat:
+		_wire_mat.emission_enabled = _was_powered
+		_wire_mat.albedo_color = Color(0.85, 0.8, 0.45) if _was_powered else Color(0.3, 0.3, 0.3)
+
+
+func net_pieces(list: Array) -> void:
+	if hash(list) == hash(_pieces_data()):
+		return
+	for pc in pieces:
+		(pc["node"] as Node).queue_free()
+	pieces.clear()
+	_walls.clear()
+	_roofs.clear()
+	for pd: Dictionary in list:
+		_add_piece(String(pd["k"]), pd["c"], int(pd["r"]), int(pd["col"]), bool(pd.get("plan", false)))
+
+
 func _process(delta: float) -> void:
+	if is_guest():
+		_guest_process(delta)
+		return
 	super._process(delta)
 	hour += delta * 24.0 / DAY_LEN
 	if hour >= 24.0:
@@ -338,6 +469,10 @@ func _process(delta: float) -> void:
 	_tools_panel.visible = not (photo._card and photo._card.visible) and not photo.active
 	for h in herds:
 		_herd_tick(h, delta)
+	_sep_t -= delta
+	if _sep_t <= 0.0:
+		_sep_t = 0.1
+		_separate()
 	_think_t -= delta
 	if _think_t <= 0.0:
 		_think_t = 0.5
@@ -416,7 +551,11 @@ func _herd_tick(h: Dictionary, delta: float) -> void:
 		var g: Vector3 = h["goal"] + (Vector3.ZERO if (hunting and d == lead) else d.slot)
 		if human != null:
 			g = _chase_point(d, lead, human, mind)
-		var far := Vector2(d.pos.x - g.x, d.pos.z - g.z).length() > 1.2
+		# si hay otro dino en su lugar, le alcanza con quedar cerca (salvo que persiga o huya)
+		var near := 1.2
+		if d.crowd > 0.0 and not h["do"] in ["huir", "cazar", "cazar_humano", "acechar", "buscar"]:
+			near = maxf(near, d.rig.size.z * 1.2)
+		var far := Vector2(d.pos.x - g.x, d.pos.z - g.z).length() > near
 		if far:
 			d.goal = g
 			if h["do"] in ["huir", "cazar"]:
@@ -454,6 +593,76 @@ func _herd_tick(h: Dictionary, delta: float) -> void:
 			event("%s se cansó de perseguir a %s." % [lead.especie, prey.especie])
 			h["prey"] = null
 			_set_do(h, "descansar", lead.pos, 8.0)
+
+
+## Que los dinos no se atraviesen: a cada par encimado lo separa de a poco (el grande cede menos).
+func _separate() -> void:
+	var row: Array[WildDino] = wild.duplicate()  # ordenados de oeste a este: solo se comparan vecinos
+	row.sort_custom(func(p: WildDino, q: WildDino) -> bool: return p.pos.x < q.pos.x)
+	var widest := 0.0
+	for d in row:
+		d.push = Vector3.ZERO
+		var bd := d.body()
+		widest = maxf(widest, bd.x + bd.y)
+	for i in row.size():
+		var a := row[i]
+		var ba := a.body()
+		var limit := a.pos.x + ba.x + ba.y + widest
+		for j in range(i + 1, row.size()):
+			var b := row[j]
+			if b.pos.x > limit:
+				break
+			var o := WildDino.overlap(a, b)
+			if o == Vector3.ZERO:
+				continue
+			var k := b.rig.size.z / (a.rig.size.z + b.rig.size.z)
+			a.push += o * 4.0 * k
+			b.push -= o * 4.0 * (1.0 - k)
+			a.crowd = 3.0
+			b.crowd = 3.0
+	for d in wild:
+		d.push = d.push.limit_length(2.0)
+
+
+## ¿Se puede correr a un dino de a hasta b con un empujón? Nunca al agua honda, a través de una
+## pared o puerta, ni hacia adentro de la cerca eléctrica.
+func can_shove(a: Vector3, b: Vector3) -> bool:
+	if not can_walk(a, b):
+		return false
+	if _walls.has(island.idx(b)) and island.idx(b) != island.idx(a):
+		return false
+	return not (in_camp(b) and not in_camp(a) and powered())
+
+
+## Lo que le llama la atención a un dino: su presa, un cazador cerca, o la figurita o el jeep más
+## próximo. A quien está escondido no lo mira.
+func look_target(d: WildDino) -> Node3D:
+	var h := d.herd  # vacía en los juegos invitados: ahí solo cuenta lo que hay cerca
+	if h.get("do", "") == "cazar" and is_instance_valid(h["prey"]):
+		return h["prey"]
+	var mind: PackMind = h.get("mind")
+	if mind != null and is_instance_valid(mind.target):
+		return mind.target
+	var best: Node3D = null
+	var bd := 22.0
+	for o in wild:
+		if o != d and d.species in (Ecology.SPECIES[o.species]["caza"] as Array):
+			var dist := o.pos.distance_to(d.pos)
+			if dist < bd:
+				bd = dist
+				best = o
+	if best != null:
+		return best
+	bd = 18.0
+	for f: Figurita in figures:
+		if is_instance_valid(f) and f.vehicle == null and not hidden_at(f.pos):
+			var dist := f.pos.distance_to(d.pos)
+			if dist < bd:
+				bd = dist
+				best = f
+	if jeep != null and jeep.position.distance_to(d.pos) < bd:
+		best = jeep
+	return best
 
 
 func _set_do(h: Dictionary, what: String, where: Vector3, secs: float) -> void:
@@ -964,6 +1173,11 @@ static func _tower_vox() -> Dictionary:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if net and net.ocupado():
+		return
+	if is_guest():
+		net.tecla(e)
+		return
 	if e is InputEventMouseButton and not e.pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		if _drag_build and _rect_from != Vector2i(-1, -1):
 			var gpr: Variant = _ground_point((e as InputEventMouseButton).position)
@@ -1083,6 +1297,8 @@ func _new_encargo() -> void:
 
 ## La llama PhotoMode.record con cada foto.
 func on_photo(r: Dictionary) -> void:
+	if is_guest():  # la foto y la Dinopedia son tuyas; los encargos los lleva el anfitrión
+		return
 	_stats["fotos"] += 1
 	if int(r.get("stars", 0)) >= 3:
 		log_day(2, "Foto de tres estrellas: %s, %s." % [r["especie"], r["beh_label"]])
@@ -1179,7 +1395,8 @@ func kill_figure(f: Figurita, by: WildDino, h: Dictionary) -> void:
 		juice.dust(f.pos, 5, 0.6)
 		event("La lanza espantó al %s (se rompió)." % String(h["sp"]))
 		return
-	if possessed == f:
+	var player := net != null and f.has_meta("puesto")
+	if possessed == f and not player:
 		unpossess()
 	if f.vehicle:
 		leave_jeep(f)
@@ -1192,9 +1409,12 @@ func kill_figure(f: Figurita, by: WildDino, h: Dictionary) -> void:
 	juice.hit_stop(0.08)
 	juice.shake(0.5, at)
 	scream(f)
-	figures.erase(f)
-	f.queue_free()
-	_pending_crew += 1
+	if player:
+		net.revive(f)
+	else:
+		figures.erase(f)
+		f.queue_free()
+		_pending_crew += 1
 	h["hunger"] = 0.0
 	h["bored"] = 0.0
 	h["stress"] = maxf(0.0, float(h.get("stress", 0.0)) - 0.5)
@@ -1208,7 +1428,7 @@ func kill_figure(f: Figurita, by: WildDino, h: Dictionary) -> void:
 	calm_t = maxf(calm_t, 150.0)
 	_stats["atrapados"] += 1
 	counters["atrapados"] = counters.get("atrapados", 0) + 1
-	event("¡%s atrapó a %s y explotó en píxeles! Mañana llega alguien nuevo en el bote." % [who.capitalize() if mind == null or mind.name == "" else who, f.nombre])
+	event(("¡%s atrapó a %s y explotó en píxeles! Reaparece en el campamento." if player else "¡%s atrapó a %s y explotó en píxeles! Mañana llega alguien nuevo en el bote.") % [who.capitalize() if mind == null or mind.name == "" else who, f.nombre])
 	log_day(5, "%s atrapó a %s." % [who.capitalize() if mind == null or mind.name == "" else who, f.nombre])
 	if by:
 		by.act = "comer"
@@ -2433,12 +2653,15 @@ func harvest(t: String, k: int, by: Figurita) -> void:
 
 
 ## Metido en una figurita: G recoge lo más cercano a mano.
-func hand_harvest() -> void:
-	var e := island.nearest_plant(possessed.pos, 1.9, HARVEST.keys())
+func hand_harvest(f: Figurita = null) -> String:
+	if f == null:
+		f = possessed
+	var e := island.nearest_plant(f.pos, 1.9, HARVEST.keys())
 	if e.is_empty():
-		possessed.say("Nada para recoger aquí.", 1.0)
-		return
-	harvest(e[0], e[1], possessed)
+		f.say("Nada para recoger aquí.", 1.0)
+		return ""
+	harvest(e[0], e[1], f)
+	return "+%d %s" % [int(HARVEST[e[0]][1]), HARVEST[e[0]][0]]
 
 
 ## Metido en una figurita: B enciende una bengala y los dinos cercanos huyen.
@@ -2614,6 +2837,21 @@ func save_game(path := "") -> bool:
 		return false
 	if path == "":
 		path = Demo.reserve_save_path
+	var data := world_data()
+	data["dex"] = Demo.dex.duplicate(true)
+	data["photos"] = save_photos(path)
+	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(var_to_str(data))
+	f.close()
+	DirAccess.rename_absolute(path + ".tmp", path)
+	return true
+
+
+## La isla entera como datos, sin la Dinopedia ni el álbum (que son de cada persona): sirve para
+## guardar y para mandársela a quien entra a la sala.
+func world_data() -> Dictionary:
 	var hs := []
 	for h in herds:
 		var ms := []
@@ -2630,21 +2868,14 @@ func save_game(path := "") -> bool:
 		its.append({"kind": it["kind"], "pos": it["pos"], "plants": it.get("plants", []), "wear": it.get("wear", 1.0)})
 	var crew := []
 	for f in figures:
-		if is_instance_valid(f) and not f.turista:
+		if is_instance_valid(f) and not f.turista and not f.has_meta("puesto"):
 			crew.append({"n": f.nombre, "rol": f.get_meta("rol", "guardaparque"), "look": f.get_meta("look", [0, "corto", 0]),
 				"pos": f.pos, "acc": f.accessory})
-	var data := {"v": SAVE_VERSION, "seed": Demo.reserve_seed, "hour": hour, "day": day_n, "coins": Demo.coins,
+	return {"v": SAVE_VERSION, "seed": Demo.reserve_seed, "hour": hour, "day": day_n, "coins": Demo.coins,
 		"done": done_encargos, "births": births, "encargos": encargos.duplicate(true), "herds": hs, "items": its,
-		"jeep": [jeep.position, jeep.heading] if jeep else [], "dex": Demo.dex.duplicate(true),
-		"photos": save_photos(path), "size": IslandGen.N, "creative": Demo.reserve_creative, "edits": island.edits.duplicate(), "pieces": _pieces_data(), "mats": mats.duplicate(), "tools": tools_owned.duplicate(), "harvested": island.harvested.duplicate(), "marks": _marks.map(func(m: Array) -> Array: return [m[0], m[1]]), "hungry": _hungry, "crew": crew, "pending": _pending_crew, "weather": weather, "weather_t": weather_t,
+		"jeep": [jeep.position, jeep.heading] if jeep else [],
+		"size": IslandGen.N, "creative": Demo.reserve_creative, "edits": island.edits.duplicate(), "pieces": _pieces_data(), "mats": mats.duplicate(), "tools": tools_owned.duplicate(), "harvested": island.harvested.duplicate(), "marks": _marks.map(func(m: Array) -> Array: return [m[0], m[1]]), "hungry": _hungry, "crew": crew, "pending": _pending_crew, "weather": weather, "weather_t": weather_t,
 		"season": season, "diary": diary.duplicate(true), "today": _today.duplicate(true), "stats": _stats.duplicate(), "fecha": Time.get_datetime_string_from_system(false, true)}
-	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
-	if f == null:
-		return false
-	f.store_string(var_to_str(data))
-	f.close()
-	DirAccess.rename_absolute(path + ".tmp", path)
-	return true
 
 
 ## Las fotos nuevas se escriben como PNG; devuelve el álbum sin las imágenes (solo el archivo).
@@ -2687,12 +2918,13 @@ static func load_album(data: Dictionary) -> void:
 		Demo.photos.append(q)
 
 
-func _restore(data: Dictionary) -> void:
+func _restore(data: Dictionary, guest := false) -> void:
 	hour = float(data.get("hour", 8.5))
 	day_n = int(data.get("day", 1))
 	done_encargos = int(data.get("done", 0))
 	births = int(data.get("births", 0))
-	load_album(data)
+	if not guest:
+		load_album(data)
 	for it: Dictionary in data.get("items", []):
 		_spawn_item(String(it["kind"]), it["pos"], (it.get("plants", []) as Array).duplicate(true))
 		items[-1]["wear"] = float(it.get("wear", 1.0))
@@ -2713,7 +2945,7 @@ func _restore(data: Dictionary) -> void:
 		for f in figures.duplicate():
 			figures.erase(f)
 			f.queue_free()
-		for c: Dictionary in data["crew"]:
+		for c: Dictionary in ([] if guest else data["crew"]):
 			add_crew(String(c["n"]), String(c["rol"]), c["look"], clamp_to_map(c["pos"]), String(c.get("acc", "")))
 	_pending_crew = int(data.get("pending", 0))
 	weather = String(data.get("weather", ""))
@@ -2723,7 +2955,7 @@ func _restore(data: Dictionary) -> void:
 	_today = (data.get("today", []) as Array).duplicate(true)
 	for k in (data.get("stats", {}) as Dictionary):
 		_stats[k] = int(data["stats"][k])
-	for hd: Dictionary in data.get("herds", []):
+	for hd: Dictionary in ([] if guest else data.get("herds", [])):
 		var sp := String(hd["sp"])
 		if not Ecology.SPECIES.has(sp):
 			continue
@@ -2796,7 +3028,7 @@ func _update_ui() -> void:
 	lines.append("ENCARGOS:")
 	for e in encargos:
 		lines.append("  · %s (+%d)" % [e["texto"], int(e["pago"])])
-	_status.text = "\n".join(lines)
+	_status.text = net.texto_estado() if is_guest() else "\n".join(lines)
 	if possessed and possessed.vehicle:
 		_sel_label.text = "%s en el jeep — W/S acelerar y frenar · A/D doblar · C: cámara · E: bajarse · rueda abajo: volver" % possessed.nombre
 	elif possessed and jeep and jeep.can_board(possessed.pos):
@@ -2807,5 +3039,7 @@ func _update_ui() -> void:
 		_sel_label.text = "%s — rueda hacia adelante para meterte · J: jeep" % selected.nombre
 	else:
 		_sel_label.text = "J: ir en jeep · Tab: Dinopedia · panel derecho: hábitat"
+	if is_guest():
+		_sel_label.text = "W/S avanzar · A/D girar · G: recoger · C: cámara · Tab: Dinopedia · Enter: chat · Esc: menú"
 	_hint.text = "" if possessed else "WASD: mover cámara · Q/E o clic derecho: girar\nRueda: zoom · J: jeep · C: cámara · Tab: Dinopedia\nEsc: pausa"
 	_slow_label.visible = holding != null

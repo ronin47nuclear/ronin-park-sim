@@ -7,7 +7,7 @@ muestra también en la pantalla de créditos del juego. Política completa: `LIC
 
 | Componente | Autor | Licencia | Enlace | Obligación |
 | --- | --- | --- | --- | --- |
-| Godot Engine 4.7 | Juan Linietsky, Ariel Manzur y colaboradores | MIT | https://godotengine.org/license | Incluir el aviso de licencia de Godot y de sus componentes de terceros |
+| Godot Engine 4.8 | Juan Linietsky, Ariel Manzur y colaboradores | MIT | https://godotengine.org/license | Incluir el aviso de licencia de Godot y de sus componentes de terceros |
 | Blender 5.3 (herramienta) | Blender Foundation | GPL (solo la herramienta) | https://www.blender.org/about/license/ | Ninguna sobre los archivos exportados |
 
 ## Assets originales

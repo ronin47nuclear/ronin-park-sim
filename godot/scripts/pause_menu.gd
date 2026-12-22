@@ -18,15 +18,19 @@ func is_open() -> bool:
 func open() -> void:
 	if _box or get_tree().paused:
 		return
-	get_tree().paused = true
+	Demo.freeze(get_tree(), true)
 	_box = Demo.modal(self, 460)
 	_box.add_child(Demo.title_label("Pausa"))
 	var cont := Demo.big_button("Continuar", close, 420)
 	_box.add_child(cont)
 	Demo.settings_rows(_box)
 	var restart_text := "Reiniciar el capítulo" if Demo.mode == "campaign" else "Reiniciar la maqueta"
-	_box.add_child(Demo.big_button(restart_text, _restart, 420))
-	_box.add_child(Demo.big_button("Menú principal", _menu, 420))
+	if Demo.coop == null:
+		_box.add_child(Demo.big_button(restart_text, _restart, 420))
+	var out_text := "Menú principal"
+	if Demo.coop:
+		out_text = "Cerrar la sala y salir" if Demo.coop.anfitrion else "Salir de la sala"
+	_box.add_child(Demo.big_button(out_text, _menu, 420))
 	cont.grab_focus()
 
 

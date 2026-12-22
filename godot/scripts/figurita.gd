@@ -39,6 +39,12 @@ var escort: Node3D = null  # dino atrapado que esta figurita arrastra de vuelta 
 var order := Vector3.INF  # orden de movimiento del modo emergencia (RTS)
 var kid := false   # turista chico (la excursión): más chiquito, se divierte y se asusta más
 var vehicle: Node3D = null  # Jeep en el que va parada (la mueve el jeep)
+var net := false   # persona o equipo que mueve otro juego (sala compartida)
+var _net_from := Vector3.ZERO
+var _net_to := Vector3.ZERO
+var _net_h := 0.0
+var _net_t := 1.0
+var _tag: Label3D
 var cower := false # turista escondido (la noche de la emergencia): espera a que lo vaya a buscar alguien del equipo
 
 var _vel := Vector3.ZERO
@@ -216,6 +222,12 @@ func _process(delta: float) -> void:
 	_say_t -= delta
 	if _say_t <= 0.0 and _label.text != "":
 		_label.text = ""
+	if _tag:
+		_tag.visible = net or not possessed   # tu propio nombre no te tapa la vista
+	if net:
+		_net_follow(delta)
+		_animate(delta)
+		return
 	match state:
 		S.FLYING:
 			_fly(delta)
@@ -236,6 +248,43 @@ func _process(delta: float) -> void:
 			else:
 				_think(delta)
 	_animate(delta)
+
+
+## Lo que manda el otro juego: va hacia ahí de a poco, así no salta entre instantáneas.
+func net_to(p: Vector3, h: float, st: int) -> void:
+	_net_from = pos if pos.distance_to(p) < 8.0 else p
+	_net_to = p
+	_net_h = h
+	_net_t = 0.0
+	state = clampi(st, 0, S.size() - 1) as S
+
+
+func jump_to(p: Vector3) -> void:
+	pos = p
+	home = p
+	_net_from = p
+	_net_to = p
+
+
+func _net_follow(delta: float) -> void:
+	_net_t += delta / 0.12
+	pos = _net_from.lerp(_net_to, minf(_net_t, 1.0))
+	heading = lerp_angle(heading, _net_h, 1.0 - exp(-12.0 * delta))
+
+
+## Nombre sobre la cabeza (las personas de una sala).
+func tag(text: String, col: Color) -> void:
+	_tag = Label3D.new()
+	_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_tag.no_depth_test = true
+	_tag.font_size = 48
+	_tag.outline_size = 14
+	_tag.pixel_size = 0.006
+	_tag.text = text
+	_tag.modulate = col
+	_tag.position.y = 2.3
+	_visual.add_child(_tag)
+	_label.position.y = 2.75
 
 
 func _think(delta: float) -> void:

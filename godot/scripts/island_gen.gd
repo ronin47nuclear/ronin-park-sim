@@ -498,6 +498,30 @@ func apply_edits(e: Dictionary) -> void:
 	_water_distance()
 
 
+## Cambios de terreno que llegan con la isla ya armada (sala compartida).
+func merge_edits(e: Dictionary) -> void:
+	var box := Rect2i()
+	var any := false
+	for i: int in e:
+		var lv := int(e[i][0])
+		var b := int(e[i][1])
+		edits[i] = [lv, b]
+		if i < 0 or i >= level.size() or (level[i] == lv and biome[i] == b):
+			continue
+		level[i] = lv
+		biome[i] = b
+		var at := Rect2i(i % N, i / N, 1, 1)
+		box = box.merge(at) if any else at
+		any = true
+	if not any:
+		return
+	for key: Vector2i in _chunks:
+		if box.grow(1).intersects(Rect2i(key, Vector2i(CHUNK, CHUNK))):
+			(_chunks[key] as MeshInstance3D).mesh = _chunk_mesh(key.x, key.y)
+	settle_plants(box.position.x, box.position.y, box.end.x, box.end.y)
+	_water_distance()
+
+
 func _tile_color(x: int, z: int) -> Color:
 	var i := z * N + x
 	var b := int(biome[i])
