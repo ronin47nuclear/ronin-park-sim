@@ -22,6 +22,14 @@ var plantas0 := 0
 var salto := 0.0
 var _ant := {}
 var fuera := ""
+var sub := 0
+var sub_t := 0.0
+var jeep0 := Vector3.INF
+var manejo := ""
+var hubo_bengala := false
+var lejos := 0.0
+var salto_jeep := 0.0
+var jeep1 := Vector3.INF
 var bytes := [0, 0]
 
 
@@ -122,17 +130,32 @@ func _anfitrion() -> bool:
 				c.decir("hola a todos")
 				_sigue()
 		2:
-			if paso_t > 7.0:
+			var j := m.jeep
+			if jeep0 == Vector3.INF:
+				jeep0 = j.position
+			if j.rider:
+				manejo = j.rider.nombre
+			lejos = maxf(lejos, Vector2(j.position.x - jeep0.x, j.position.z - jeep0.z).length())
+			hubo_bengala = hubo_bengala or int(m.tools_owned.get("bengala", 0)) > 0
+			if (paso_t > 7.0 and _leer("gus.txt") != "" and j.rider == null) or paso_t > 24.0:
+				_check(manejo == "Gus" and lejos > 2.0, "Gus manejó el jeep %.1f m (maneja: %s)" % [lejos, manejo])
+				_check(j.rider == null and not j.net, "al bajarse, el jeep queda libre")
+				_check(hubo_bengala and int(m.tools_owned["bengala"]) == 0, "Gus fabricó una bengala y la usó")
+				_check(int(m.mats["fibra"]) < 2 + m.island.harvested.size() * 2, "fabricar descuenta materiales de la isla")
 				var ps := {}
 				for f: Figurita in m.figures:
 					ps[f.nombre] = f.pos
 				_escribir("estado.txt", var_to_str({"dinos": m.wild.size(), "huella": m.net.huella(), "piezas": m._pieces_data(), "items": m.items.size(),
-					"cosechado": m.island.harvested.size(), "gente": ps, "madera": m.mats.duplicate()}))
+					"cosechado": m.island.harvested.size(), "gente": ps, "mats": m.mats.duplicate(), "tools": m.tools_owned.duplicate(), "jeep": j.position}))
 				_check(chats.any(func(x: String) -> bool: return x.begins_with("Gus:")), "llega el chat de un invitado")
 				_check(m.island.harvested.size() > 0, "un invitado recolectó una planta de la isla")
 				_sigue()
-		3:  # un depredador atrapa a Gus
+		3:  # un depredador atrapa a Gus; a Caro la salva la lanza
 			if paso_t > 3.0:
+				var ca := _jugador("Caro")
+				m.tools_owned["lanza"] = 1
+				m.kill_figure(ca, m.wild[0], m.wild[0].herd)
+				_check(int(m.tools_owned["lanza"]) == 0 and is_instance_valid(ca), "la lanza protege a un invitado")
 				var b := _jugador("Gus")
 				var lejos := b.pos
 				m.kill_figure(b, m.wild[0], m.wild[0].herd)
@@ -169,6 +192,12 @@ func _invitado() -> bool:
 			if _ant.has(d):
 				salto = maxf(salto, d.pos.distance_to(_ant[d]))
 			_ant[d] = d.pos
+	if is_instance_valid(m) and m.jeep:
+		if m.jeep.rider:
+			manejo = m.jeep.rider.nombre
+		if jeep1 != Vector3.INF:
+			salto_jeep = maxf(salto_jeep, jeep1.distance_to(m.jeep.position))
+		jeep1 = m.jeep.position
 	match paso:
 		1:  # camina, chatea y recoge
 			var f := m.net.yo
@@ -176,7 +205,7 @@ func _invitado() -> bool:
 				if paso_t < 0.1:
 					c.decir("hola desde Gus")
 				var e: Array = m.island.nearest_plant(f.pos, 40.0, Reserve.HARVEST.keys())
-				if not e.is_empty():
+				if not e.is_empty() and sub == 0:
 					var to := m.island.plant_pos(e[0], e[1])
 					if Vector2(to.x - f.pos.x, to.z - f.pos.z).length() > 1.5:
 						f.pos = m.clamp_to_map(f.pos.move_toward(to, 0.06))
@@ -186,6 +215,8 @@ func _invitado() -> bool:
 						k.keycode = KEY_G
 						k.pressed = true
 						m.net.tecla(k)
+				if plantas0 != m.island.harvested.size() or sub > 0:
+					_gus_maneja()
 			else:
 				f.pos = m.clamp_to_map(m.island.camp + Vector3(cos(t), 0, sin(t)) * 3.0)
 			if _leer("estado.txt") != "":
@@ -200,6 +231,10 @@ func _invitado() -> bool:
 				_check(m._pieces_data() == s["piezas"] and m.items.size() == int(s["items"]), "construcciones y objetos iguales")
 				_check(m.island.harvested.size() >= int(s["cosechado"]) and int(s["cosechado"]) > 0, "lo recolectado desaparece en todos")
 				_check(m._status.text.contains("Fondos") and m._status.text.contains("Madera"), "ve el estado de la isla")
+				_check(m.mats == s["mats"] and m.tools_owned == s["tools"], "mismos materiales y herramientas")
+				_check(m.jeep.position.distance_to(s["jeep"]) < 0.5 and m.jeep.rider == null, "el jeep quedó en el mismo lugar (%.2f m)" % m.jeep.position.distance_to(s["jeep"]))
+				if quien == "Caro":
+					_check(manejo == "Gus" and salto_jeep < 1.5, "ve a Gus manejar sin saltos (máximo %.2f m por cuadro)" % salto_jeep)
 				_check(chats.has("Ana:hola a todos"), "llega el chat del anfitrión")
 				_check(salto < 2.0, "los dinos se mueven sin saltos (máximo %.2f m por cuadro)" % salto)
 				_check(m.save_game() == false, "el invitado no guarda la isla ajena")
@@ -228,3 +263,62 @@ func _invitado() -> bool:
 
 func _personas(n: String) -> int:
 	return m.figures.filter(func(f: Figurita) -> bool: return f.nombre == n).size()
+
+
+func _tecla(k: Key) -> void:
+	var e := InputEventKey.new()
+	e.keycode = k
+	e.pressed = true
+	m.net.tecla(e)
+
+
+func _mantener(k: Key, on: bool) -> void:
+	var e := InputEventKey.new()
+	e.keycode = k
+	e.physical_keycode = k
+	e.pressed = on
+	Input.parse_input_event(e)
+
+
+## Va al jeep, se sube con E, acelera con W, se baja y fabrica una bengala, que enciende con B.
+func _gus_maneja() -> void:
+	var f := m.net.yo
+	sub_t += 1.0 / 60.0
+	var antes := sub
+	match sub:
+		0:
+			f.state = Figurita.S.IDLE
+			f.pos = m.clamp_to_map(m.jeep.position + m.jeep.right() * 2.0)
+			sub = 1
+		1:
+			if sub_t > 0.6:
+				_tecla(KEY_E)
+				sub = 2
+		2:
+			if f.vehicle:
+				_check(m.jeep.rider == f and not m.jeep.net, "se subió al jeep y lo maneja su juego")
+				_mantener(KEY_W, true)
+				sub = 3
+		3:
+			if sub_t > 2.0:
+				_mantener(KEY_W, false)
+				sub = 4
+		4:
+			if sub_t > 0.7:
+				_tecla(KEY_E)
+				_check(f.vehicle == null, "se bajó del jeep")
+				m._open_craft()
+				_check(m._craft_win != null, "abre la mesa de trabajo")
+				m.craft("bengala")
+				sub = 5
+		5:
+			if int(m.tools_owned.get("bengala", 0)) > 0:
+				_tecla(KEY_B)
+				sub = 6
+		6:
+			if int(m.tools_owned["bengala"]) == 0:
+				_check(f.vehicle == null, "sigue abajo del jeep")
+				_escribir("gus.txt", "listo")
+				sub = 7
+	if sub != antes:
+		sub_t = 0.0

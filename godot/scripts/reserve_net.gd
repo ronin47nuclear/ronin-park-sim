@@ -3,6 +3,7 @@ extends Node
 ## Reserva compartida. El juego del anfitrión simula la isla (dinos, clima, encargos, equipo) y 10
 ## veces por segundo manda dónde está cada uno; los invitados arman la misma isla con la semilla y
 ## los cambios, mueven a su propia persona y muestran lo demás suavizado entre instantáneas.
+## El jeep lo mueve el juego de quien va al volante; quién se sube lo decide el anfitrión.
 
 const RITMO := 0.1
 const COLORES := [Color(1.0, 0.78, 0.25), Color(0.35, 0.7, 1.0), Color(0.45, 0.9, 0.45), Color(0.95, 0.5, 0.85)]
@@ -23,7 +24,8 @@ var _ids := 0
 var _firma := {}                   # sección -> hash de lo último que se mandó
 var _edits := {}
 var _donde := {}                   # puesto -> última posición (para quien vuelve)
-var _jeep := [Vector3.ZERO, 0.0]
+var _jeep := [Vector3.ZERO, 0.0]   # dónde dice que está quien lo maneja
+var _baje_t := 0.0                 # invitado: me acabo de bajar y las instantáneas aún no lo saben
 var _texto_info := ""
 var _barra: Label
 var _copiar: Button
@@ -44,6 +46,13 @@ func setup(reserve: Reserve, coop: Coop) -> void:
 	if invitado:
 		r.jeep.net = true
 		r._jeep_btn.visible = false
+		if r.survival():
+			var mesa := Button.new()
+			mesa.text = "Mesa de trabajo (M)"
+			mesa.focus_mode = Control.FOCUS_NONE
+			mesa.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			mesa.pressed.connect(r._open_craft)
+			r._jeep_btn.add_sibling(mesa)
 		_jeep = [r.jeep.position, r.jeep.heading]
 		c.enviar({"k": "listo"})
 	else:
@@ -76,6 +85,8 @@ func _process(delta: float) -> void:
 		if not c.foto.is_empty():
 			_leer_foto(c.foto)
 			c.foto = PackedByteArray()
+		_baje_t -= delta
+	if r.jeep.net:
 		_seguir_jeep(delta)
 	_t -= delta
 	if _t > 0.0 or not c.en_linea:
@@ -83,10 +94,14 @@ func _process(delta: float) -> void:
 	_t = maxf(_t + RITMO, 0.0)
 	if invitado:
 		if yo:
-			c.enviar({"k": "yo", "p": yo.pos, "h": yo.heading, "s": yo.state})
+			var m := {"k": "yo", "p": yo.pos, "h": yo.heading, "s": yo.state}
+			if yo.vehicle:
+				m["j"] = [r.jeep.position, r.jeep.heading]
+			c.enviar(m)
 		return
 	if c.jugadores.size() < 2:
 		return
+	_mandar_taller(0, false)
 	_lento -= RITMO
 	if _lento <= 0.0:
 		_lento = 1.0
@@ -125,6 +140,7 @@ func _sacar(p: int) -> void:
 	gente.erase(p)
 	if not is_instance_valid(f):
 		return
+	r.leave_jeep(f)
 	_donde[p] = f.pos
 	r.event("%s salió de la isla." % f.nombre)
 	r.figures.erase(f)
@@ -147,9 +163,13 @@ func _del_invitado(p: int, m: Dictionary) -> void:
 			_mandar_listas(p, true)
 			_mandar_cambios(p, true)
 			_mandar_info(true)
+			_mandar_taller(p, true)
 		"yo":
 			var f: Figurita = gente.get(p)
 			if f == null or not m.get("p") is Vector3 or not m.get("h") is float or not (m["p"] as Vector3).is_finite() or not is_finite(m["h"]):
+				return
+			if f.vehicle:
+				_jeep_de(m)
 				return
 			f.net_to(r.clamp_to_map(m["p"]), m["h"], Figurita.S.WALK if m.get("s") == Figurita.S.WALK else Figurita.S.IDLE)
 			f.move_input = Vector3(sin(f.heading), 0, cos(f.heading)) if f.state == Figurita.S.WALK else Vector3.ZERO
@@ -159,6 +179,51 @@ func _del_invitado(p: int, m: Dictionary) -> void:
 				var got := r.hand_harvest(f)
 				if got != "":
 					c.enviar({"k": "dice", "p": p, "texto": got})
+
+
+		"sube":
+			var f: Figurita = gente.get(p)
+			if f == null or f.vehicle:
+				return
+			if r.jeep.rider == null and f.pos.distance_to(r.jeep.position) < Jeep.BOARD_DIST + 2.5:
+				_jeep = [r.jeep.position, r.jeep.heading]
+				f.move_input = Vector3.ZERO
+				r.board_jeep(f)
+			else:
+				dice(f, "El jeep está ocupado." if r.jeep.rider else "Acércate más al jeep.", p)
+		"baja":
+			var f: Figurita = gente.get(p)
+			if f and f.vehicle:
+				_jeep_de(m)
+				r.jeep.position = _jeep[0]
+				r.jeep.heading = _jeep[1]
+				r.jeep.speed = 0.0
+				r.leave_jeep(f)
+				f.jump_to(f.pos)
+		"fabricar":
+			var f: Figurita = gente.get(p)
+			if f and r.survival() and m.get("id") is String and Reserve.RECIPES.has(m["id"]) and not r.craft(m["id"], f):
+				dice(f, "Faltan materiales.", p)
+		"bengala":
+			var f: Figurita = gente.get(p)
+			if f and r.survival():
+				r.flare(f)
+
+
+func _jeep_de(m: Dictionary) -> void:
+	var j: Variant = m.get("j")
+	if j is Array and j.size() == 2 and j[0] is Vector3 and j[1] is float and (j[0] as Vector3).is_finite() and is_finite(j[1]):
+		_jeep = [r.clamp_to_map(j[0]), j[1]]
+
+
+## Globo de texto de una persona en las pantallas de los demás (a = 0: todas).
+func dice(f: Figurita, texto: String, a := 0) -> void:
+	if not invitado and f.has_meta("puesto"):
+		c.enviar({"k": "dice", "p": int(f.get_meta("puesto")), "texto": texto}, a)
+
+
+func bengala(at: Vector3) -> void:
+	c.enviar({"k": "bengala", "donde": at})
 
 
 ## Un depredador atrapó a la persona de alguien: reaparece en el campamento.
@@ -214,6 +279,13 @@ func _mandar_info(todo: bool) -> void:
 		c.enviar({"k": "info", "texto": txt})
 
 
+## Materiales y herramientas de la isla, para la mesa de trabajo de los invitados.
+func _mandar_taller(a: int, todo: bool) -> void:
+	var t := [r.mats, r.tools_owned]
+	if _cambio("taller", t) or todo:
+		c.enviar({"k": "taller", "mats": r.mats, "tools": r.tools_owned}, a)
+
+
 ## Lo que cambió en la isla: objetos, construcciones, lo recolectado y el terreno.
 func _mandar_cambios(a: int, todo: bool) -> void:
 	var m := {"k": "cambios"}
@@ -246,6 +318,7 @@ func _foto() -> PackedByteArray:
 	b.put_float(r.hour)
 	b.put_u16(r.day_n)
 	_poner(b, r.jeep.position, r.jeep.heading)
+	b.put_u16(_id(r.jeep.rider) if r.jeep.rider else 0)
 	b.put_u8(r.wild.size())
 	for d in r.wild:
 		b.put_u16(_id(d))
@@ -281,7 +354,10 @@ func _leer_foto(p: PackedByteArray) -> void:
 	r.weather = "tormenta" if b.get_u8() == 1 else ""
 	r.hour = b.get_float()
 	r.day_n = b.get_u16()
-	_jeep = _sacar_pos(b)
+	var jp := _sacar_pos(b)
+	_al_volante(gente.get(b.get_u16()))
+	if r.jeep.net:
+		_jeep = jp
 	for i in b.get_u8():
 		var id := b.get_u16()
 		var ph := _sacar_pos(b)
@@ -296,6 +372,49 @@ func _leer_foto(p: PackedByteArray) -> void:
 		if f and f != yo:
 			f.net_to(ph[0], ph[1], st)
 	fotos_vistas += 1
+
+
+## Quién maneja, según el anfitrión. Si soy yo, el jeep lo mueve mi juego.
+func _al_volante(f: Figurita) -> void:
+	var j := r.jeep
+	if f != yo or yo == null:
+		_baje_t = 0.0
+	elif _baje_t > 0.0:
+		return
+	if j.rider == f:
+		return
+	if yo and yo.vehicle:             # el anfitrión me bajó
+		r.leave_jeep(yo)
+	elif is_instance_valid(j.rider):
+		j.rider.vehicle = null
+	j.rider = f
+	j.net = f == null or f != yo
+	if f:
+		f.vehicle = j
+		f.move_input = Vector3.ZERO
+		f.state = Figurita.S.IDLE
+		if f == yo:
+			j.speed = 0.0
+			r.sfx("metal", j.position, -8.0)
+
+
+func pedir_fabricar(id: String) -> void:
+	c.enviar({"k": "fabricar", "id": id})
+
+
+func _jeep_tecla() -> void:
+	var j := r.jeep
+	if yo.vehicle:
+		c.enviar({"k": "baja", "j": [j.position, j.heading]})
+		_jeep = [j.position, j.heading]
+		_baje_t = 1.5
+		r.leave_jeep(yo)
+	elif j.rider:
+		yo.say("Lo maneja %s." % j.rider.nombre, 1.5)
+	elif not j.can_board(yo.pos):
+		yo.say("Acércate al jeep.", 1.5)
+	else:
+		c.enviar({"k": "sube"})
 
 
 func _seguir_jeep(delta: float) -> void:
@@ -317,6 +436,11 @@ func _del_anfitrion(m: Dictionary) -> void:
 			_leer_cambios(m)
 		"info":
 			_texto_info = String(m["texto"])
+		"taller":
+			r.mats = m["mats"]
+			r.tools_owned = m["tools"]
+		"bengala":
+			r.flare_burst(m["donde"])
 		"aviso":
 			r.event(String(m["texto"]))
 		"dice":
@@ -361,6 +485,7 @@ func _leer_listas(m: Dictionary) -> void:
 				f.tag(a[1], COLORES[(int(a[5]) - 1) % COLORES.size()])
 			if int(a[5]) == c.puesto:
 				if yo and is_instance_valid(yo):   # volvió tras un corte: sigo donde estaba
+					r.leave_jeep(yo)
 					f.jump_to(yo.pos)
 				f.net = false
 				yo = f
@@ -371,6 +496,8 @@ func _leer_listas(m: Dictionary) -> void:
 	for id in gente.keys():
 		if not vivos.has(id):
 			r.figures.erase(gente[id])
+			if r.jeep.rider == gente[id]:
+				r.jeep.rider = null
 			(gente[id] as Node).queue_free()
 			gente.erase(id)
 
@@ -396,14 +523,23 @@ func tecla(e: InputEvent) -> void:
 		KEY_TAB:
 			r.album.open(r.photo.last.get("key", ""))
 		KEY_G:
-			if yo and r.survival():
+			if yo and r.survival() and yo.vehicle == null:
 				if r.island.nearest_plant(yo.pos, 1.9, Reserve.HARVEST.keys()).is_empty():
 					yo.say("Nada para recoger aquí.", 1.0)
 				else:
 					c.enviar({"k": "recoger"})
 		KEY_J, KEY_E:
 			if yo:
-				yo.say("El jeep lo maneja el anfitrión.", 1.5)
+				_jeep_tecla()
+		KEY_M:
+			if r.survival():
+				r._open_craft()
+		KEY_B:
+			if yo and r.survival():
+				if int(r.tools_owned.get("bengala", 0)) > 0:
+					c.enviar({"k": "bengala"})
+				else:
+					yo.say("No tengo bengalas.", 1.0)
 		KEY_ESCAPE:
 			r.pause_menu.open()
 		_:

@@ -255,7 +255,7 @@ func _build_menu() -> void:
 		_main.add_child(Demo.big_button("Salir", func() -> void: get_tree().quit()))
 	play.grab_focus()
 	var ver := Label.new()
-	ver.text = "Demo v0.2 · Godot 4.8"
+	ver.text = "Demo v0.3 · Godot 4.8"
 	ver.anchor_top = 1.0
 	ver.anchor_bottom = 1.0
 	ver.offset_left = 16

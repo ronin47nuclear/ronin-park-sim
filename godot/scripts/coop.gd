@@ -7,7 +7,7 @@ extends Node
 
 const SERVIDOR := "https://parque-salas.nuclear-ronin.online"   # otro: -- --servidor=http://127.0.0.1:8790
 const CONFIG := "user://coop.cfg"
-const VERSION := 1                 # sube cuando cambia lo que se mandan los juegos
+const VERSION := 2                 # sube cuando cambia lo que se mandan los juegos
 const REINTENTOS := 20
 const MAX_MUNDO := 32 * 1024 * 1024
 
@@ -237,12 +237,12 @@ func _bytes(p: PackedByteArray) -> void:
 		if d.get("k", "") == "mundo":
 			if mundo.is_empty():
 				if int(d.get("v", 0)) != VERSION:
-					_fallar("Tu juego y el del anfitrión son de versiones distintas.")
+					_fallar("Tu juego y el del anfitrión son de versiones distintas: descarguen los dos la última.")
 					return
 				mundo = d
 				mundo_listo.emit()
 		elif d.get("k", "") == "version":
-			_fallar("Tu juego y el del anfitrión son de versiones distintas.")
+			_fallar("Tu juego y el del anfitrión son de versiones distintas: descarguen los dos la última.")
 		else:
 			cola.append([1, d])
 	elif p[0] == 3 and anfitrion:

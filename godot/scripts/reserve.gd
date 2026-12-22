@@ -389,6 +389,26 @@ func unpossess() -> void:
 		super.unpossess()
 
 
+func board_jeep(f: Figurita) -> void:
+	super.board_jeep(f)
+	if f and jeep.rider == f:
+		jeep.net = f.net             # lo mueve el juego de quien va al volante
+
+
+func leave_jeep(f: Figurita) -> void:
+	var was := f != null and jeep != null and jeep.rider == f
+	super.leave_jeep(f)
+	if was:
+		jeep.net = is_guest()
+
+
+func drive_jeep(f: Figurita) -> void:
+	if jeep and jeep.rider and jeep.rider.net:
+		super.event("%s está manejando el jeep." % jeep.rider.nombre)
+		return
+	super.drive_jeep(f)
+
+
 func event(msg: String) -> void:
 	if is_guest() and msg.begins_with("Estás dentro"):
 		return
@@ -1388,10 +1408,12 @@ func add_crew(n: String, role: String, look: Array, at: Vector3, acc := "") -> F
 func kill_figure(f: Figurita, by: WildDino, h: Dictionary) -> void:
 	if not is_instance_valid(f) or not f in figures:
 		return
-	if f == possessed and int(tools_owned.get("lanza", 0)) > 0 and is_instance_valid(by):
+	if (f == possessed or f.has_meta("puesto")) and int(tools_owned.get("lanza", 0)) > 0 and is_instance_valid(by):
 		tools_owned["lanza"] = int(tools_owned["lanza"]) - 1
 		_set_do(h, "huir", by.pos + (by.pos - f.pos).normalized() * 22.0, 6.0)
 		f.say("¡Atrás!", 1.2)
+		if net:
+			net.dice(f, "¡Atrás!")
 		juice.dust(f.pos, 5, 0.6)
 		event("La lanza espantó al %s (se rompió)." % String(h["sp"]))
 		return
@@ -2507,6 +2529,7 @@ var _hungry := false
 var _eat_t := 0.0
 var _mats_label: Label
 var _craft_win: PanelContainer
+var _craft_upd: Array[Callable] = []   # refrescan "tienes N" de cada receta
 
 
 func survival() -> bool:
@@ -2665,13 +2688,17 @@ func hand_harvest(f: Figurita = null) -> String:
 
 
 ## Metido en una figurita: B enciende una bengala y los dinos cercanos huyen.
-func flare() -> void:
+func flare(f: Figurita = null) -> void:
+	if f == null:
+		f = possessed
 	if int(tools_owned.get("bengala", 0)) <= 0:
-		possessed.say("No tengo bengalas.", 1.0)
+		f.say("No tengo bengalas.", 1.0)
 		return
 	tools_owned["bengala"] = int(tools_owned["bengala"]) - 1
-	var at := possessed.pos
-	juice.pixels(at + Vector3(0, 1.5, 0), [Color(1, 0.4, 0.1), Color(1, 0.85, 0.3), Color(1, 0.2, 0.1)], 40, ground(at))
+	var at := f.pos
+	flare_burst(at)
+	if net:
+		net.bengala(at)
 	var n := 0
 	for h in herds:
 		var ms: Array = h["members"]
@@ -2684,19 +2711,36 @@ func flare() -> void:
 	event("¡Bengala! %d manadas se alejan." % n)
 
 
-func craft(id: String) -> bool:
+func flare_burst(at: Vector3) -> void:
+	juice.pixels(at + Vector3(0, 1.5, 0), [Color(1, 0.4, 0.1), Color(1, 0.85, 0.3), Color(1, 0.2, 0.1)], 40, ground(at))
+
+
+## Los materiales y las herramientas son de toda la isla. by: quién fabrica, si es un invitado.
+func craft(id: String, by: Figurita = null) -> bool:
 	var r: Array = RECIPES[id]
+	if is_guest():  # descuenta el anfitrión
+		if can_pay(r[1]):
+			net.pedir_fabricar(id)
+			return true
+		event("Faltan materiales para %s: %s." % [String(r[0]).to_lower(), cost_text(r[1])])
+		return false
+	if by and not can_pay(r[1]):
+		return false
 	if not can_pay(r[1]):
 		event("Faltan materiales para %s: %s." % [String(r[0]).to_lower(), cost_text(r[1])])
 		return false
 	add_cost(r[1], -1.0)
 	tools_owned[id] = int(tools_owned.get(id, 0)) + 1
-	event("Fabricaste: %s." % String(r[0]).to_lower())
+	if net:
+		event("%s fabricó: %s." % [(by if by else net.yo).nombre, String(r[0]).to_lower()])
+	else:
+		event("Fabricaste: %s." % String(r[0]).to_lower())
 	sfx("metal", island.camp, -8.0)
 	return true
 
 
 func _open_craft() -> void:
+	_craft_upd.clear()
 	if _craft_win:
 		_craft_win.queue_free()
 		_craft_win = null
@@ -2726,6 +2770,7 @@ func _open_craft() -> void:
 		var upd := func() -> void:
 			b.text = "%s (tienes %d) · %s\n   %s" % [r[0], int(tools_owned.get(id, 0)), cost_text(r[1]), r[2]]
 		upd.call()
+		_craft_upd.append(upd)
 		b.pressed.connect(func() -> void:
 			craft(id)
 			upd.call())
@@ -2997,6 +3042,8 @@ func _notification(what: int) -> void:
 
 # ------------------------------------------------------------------ interfaz
 func _update_ui() -> void:
+	for upd in _craft_upd:
+		upd.call()
 	var lines := PackedStringArray()
 	lines.append("Día %d · %02d:%02d%s · Fondos: %d" % [day_n, int(hour), int(fmod(hour, 1.0) * 60.0),
 		" · noche" if is_night() else "", Demo.coins])
@@ -3040,6 +3087,10 @@ func _update_ui() -> void:
 	else:
 		_sel_label.text = "J: ir en jeep · Tab: Dinopedia · panel derecho: hábitat"
 	if is_guest():
-		_sel_label.text = "W/S avanzar · A/D girar · G: recoger · C: cámara · Tab: Dinopedia · Enter: chat · Esc: menú"
+		_sel_label.text = "W/S avanzar · A/D girar · G: recoger · M: fabricar · B: bengala · C: cámara · Enter: chat · Esc: menú"
+		if possessed and possessed.vehicle:
+			_sel_label.text = "En el jeep — W/S acelerar y frenar · A/D doblar · E: bajarse · C: cámara · Enter: chat"
+		elif possessed and jeep.can_board(possessed.pos):
+			_sel_label.text = "E: subirse al jeep · " + _sel_label.text
 	_hint.text = "" if possessed else "WASD: mover cámara · Q/E o clic derecho: girar\nRueda: zoom · J: jeep · C: cámara · Tab: Dinopedia\nEsc: pausa"
 	_slow_label.visible = holding != null

@@ -86,6 +86,8 @@ func _process(delta: float) -> void:
 		steer = 0.0
 	if not net:
 		_drive(delta)
+	else:
+		_push_people()
 	# Ruedas que giran, carrocería que rebota un poco y se inclina al frenar o acelerar.
 	_spin += speed * delta / (2.5 * V)
 	for w in _wheels:
@@ -164,7 +166,7 @@ func _push_people() -> void:
 	var f := forward()
 	var r := right()
 	for h in world.humans():
-		if h == rider or not h.is_available():
+		if h == rider or h.net or not h.is_available():  # a la persona de otro la corre su propio juego
 			continue
 		var rel: Vector3 = h.pos - position
 		var along := rel.dot(f)

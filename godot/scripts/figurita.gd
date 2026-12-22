@@ -225,7 +225,8 @@ func _process(delta: float) -> void:
 	if _tag:
 		_tag.visible = net or not possessed   # tu propio nombre no te tapa la vista
 	if net:
-		_net_follow(delta)
+		if vehicle == null:
+			_net_follow(delta)
 		_animate(delta)
 		return
 	match state:
